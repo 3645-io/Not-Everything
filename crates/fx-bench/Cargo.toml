@@ -10,3 +10,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+# The update feed's writer, which `scripts/release-macos.sh` runs.
+[[bin]]
+name = "fx-appcast"
+path = "src/bin/fx-appcast.rs"

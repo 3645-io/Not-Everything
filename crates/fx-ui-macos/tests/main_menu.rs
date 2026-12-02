@@ -20,7 +20,9 @@
 //! - The MVP is read-only: no command deletes, renames, moves or trashes a
 //!   file.
 
-use fx_ui_macos::main_menu::{Command, Item, MenuKind, Shortcut, Submenu, main_menu, main_menu_with_updates};
+use fx_ui_macos::main_menu::{
+    Command, Item, MenuKind, Shortcut, Submenu, main_menu, main_menu_with_updates,
+};
 
 const APP: &str = "Not-Everything";
 
@@ -119,7 +121,11 @@ fn check_for_updates_sits_under_about_when_the_app_has_an_updater() {
     let menus = main_menu_with_updates(APP, true, true);
     assert_eq!(
         titles(&menus[0])[..3],
-        ["About Not-Everything", "Check for Updates\u{2026}", "Settings\u{2026}"]
+        [
+            "About Not-Everything",
+            "Check for Updates\u{2026}",
+            "Settings\u{2026}"
+        ]
     );
     assert_eq!(
         commands(&menus[0])[..3],
@@ -129,7 +135,10 @@ fn check_for_updates_sits_under_about_when_the_app_has_an_updater() {
 
 #[test]
 fn no_updater_no_check_for_updates_item() {
-    for menus in [main_menu(APP, true), main_menu_with_updates(APP, true, false)] {
+    for menus in [
+        main_menu(APP, true),
+        main_menu_with_updates(APP, true, false),
+    ] {
         for menu in &menus {
             assert!(!commands(menu).contains(&Command::CheckForUpdates));
             assert!(!titles(menu).iter().any(|t| t.contains("Updates")));

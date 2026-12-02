@@ -124,7 +124,9 @@ pub fn build_menu(state: &MenuState) -> Vec<MenuItem> {
     }));
     items.push(MenuItem::Action(MenuEntry::new(MenuAction::ShowSettings)));
     if state.updates {
-        items.push(MenuItem::Action(MenuEntry::new(MenuAction::CheckForUpdates)));
+        items.push(MenuItem::Action(MenuEntry::new(
+            MenuAction::CheckForUpdates,
+        )));
     }
     items.push(MenuItem::Separator);
     items.push(MenuItem::Action(MenuEntry {

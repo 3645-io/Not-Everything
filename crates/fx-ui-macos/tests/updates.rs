@@ -143,7 +143,13 @@ fn a_beta_has_no_updater_keys() {
 #[test]
 fn a_channel_with_a_feed_refuses_a_missing_or_malformed_key() {
     for channel in [Channel::Release, Channel::Rc] {
-        for bad in ["", "   ", "not a key", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "AAEC"] {
+        for bad in [
+            "",
+            "   ",
+            "not a key",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "AAEC",
+        ] {
             assert_eq!(
                 info_plist_entries(channel, bad),
                 Err(PublicKeyError),
