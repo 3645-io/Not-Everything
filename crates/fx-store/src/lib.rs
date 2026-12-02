@@ -12,6 +12,9 @@
 //! - the clean-shutdown flag;
 //! - zero or more saved orders: `u32` permutations of the live entry IDs,
 //!   tagged with a `u8` key code the engine maps to a sort key.
+//! - zero or more saved blobs: opaque bytes tagged with a `u8` key code,
+//!   such as the folder rules the index was built with (run 2.29;
+//!   [`write_checkpoint_with_blobs`], [`MappedIndex::blob`]).
 //!
 //! [`write_checkpoint`] writes a uniquely named temp file in the same
 //! directory, flushes it with `sync_all` (`F_FULLFSYNC` on macOS), renames
@@ -56,7 +59,7 @@ pub use error::{Column, LoadError, OrderProblem, StoreError};
 pub use mapped::MappedIndex;
 pub use writer::{
     PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, SaveInput, create_private_dir, make_dir_private,
-    temp_name_prefix, write_checkpoint,
+    temp_name_prefix, write_checkpoint, write_checkpoint_with_blobs,
 };
 #[doc(hidden)]
 pub use writer::{WriteStage, write_checkpoint_with_stages};

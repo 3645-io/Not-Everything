@@ -5,12 +5,13 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::layout::{
-    KIND_CREATED, KIND_EXT_BYTES, KIND_EXT_IDS, KIND_EXT_OFFSETS, KIND_FILE_IDS, KIND_LIVE,
-    KIND_META, KIND_MODIFIED, KIND_NAME_BYTES, KIND_NAME_OFFSETS, KIND_ORDER, KIND_PARENTS,
-    KIND_VOLUMES,
+    KIND_BLOB, KIND_CREATED, KIND_EXT_BYTES, KIND_EXT_IDS, KIND_EXT_OFFSETS, KIND_FILE_IDS,
+    KIND_LIVE, KIND_META, KIND_MODIFIED, KIND_NAME_BYTES, KIND_NAME_OFFSETS, KIND_ORDER,
+    KIND_PARENTS, KIND_VOLUMES,
 };
 
-/// One stored column: an `fx_index::IndexParts` array or a saved order.
+/// One stored column: an `fx_index::IndexParts` array, a saved order or a
+/// saved blob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Column {
     /// Names joined by single NULs (`u8`).
@@ -39,6 +40,8 @@ pub enum Column {
     Live,
     /// A saved order (`u32` permutation) with its sort key code.
     Order(u8),
+    /// A saved blob (opaque bytes) with its key code (run 2.29).
+    Blob(u8),
 }
 
 impl Column {
@@ -74,6 +77,7 @@ impl Column {
             Column::ExtOffsets => KIND_EXT_OFFSETS,
             Column::Live => KIND_LIVE,
             Column::Order(_) => KIND_ORDER,
+            Column::Blob(_) => KIND_BLOB,
         }
     }
 
@@ -82,21 +86,25 @@ impl Column {
         if kind == KIND_ORDER {
             return Some(Column::Order(key));
         }
+        if kind == KIND_BLOB {
+            return Some(Column::Blob(key));
+        }
         Column::REQUIRED.into_iter().find(|c| c.kind() == kind)
     }
 
-    /// Position among [`REQUIRED`](Self::REQUIRED), `None` for an order.
+    /// Position among [`REQUIRED`](Self::REQUIRED), `None` for an order
+    /// or a blob.
     pub fn required_index(self) -> Option<usize> {
         match self {
-            Column::Order(_) => None,
+            Column::Order(_) | Column::Blob(_) => None,
             c => Some(c.kind() as usize - 1),
         }
     }
 
-    /// The order key code stored in the record (zero for non-orders).
+    /// The key code stored in the record (zero for required columns).
     pub fn key_code(self) -> u8 {
         match self {
-            Column::Order(k) => k,
+            Column::Order(k) | Column::Blob(k) => k,
             _ => 0,
         }
     }
@@ -104,7 +112,7 @@ impl Column {
     /// Size of one element in bytes.
     pub fn element_size(self) -> usize {
         match self {
-            Column::NameBytes | Column::ExtBytes => 1,
+            Column::NameBytes | Column::ExtBytes | Column::Blob(_) => 1,
             Column::ExtIds => 2,
             Column::NameOffsets
             | Column::Parents
@@ -132,6 +140,7 @@ impl fmt::Display for Column {
             Column::ExtOffsets => "ext_offsets",
             Column::Live => "live",
             Column::Order(k) => return write!(f, "order {k}"),
+            Column::Blob(k) => return write!(f, "blob {k}"),
         };
         f.write_str(name)
     }
@@ -217,6 +226,11 @@ pub enum StoreError {
         /// The key code.
         key: u8,
     },
+    /// Two saved blobs share a key code.
+    DuplicateBlob {
+        /// The key code.
+        key: u8,
+    },
     /// A saved order is not a permutation of the live entry IDs (see the
     /// order contract in [`crate::layout`]).
     InvalidOrder {
@@ -230,7 +244,7 @@ pub enum StoreError {
         /// The volume ID.
         volume: u32,
     },
-    /// Too many volumes or orders for the header.
+    /// Too many volumes, orders or blobs for the header.
     HeaderTooLarge,
     /// [`open_or_rebuild`](crate::open_or_rebuild) could not read the
     /// existing file for a reason that a rebuild would not fix (an I/O
@@ -263,13 +277,16 @@ impl fmt::Display for StoreError {
                 write!(f, "{count} entries exceed the u32 entry ID range")
             }
             StoreError::DuplicateOrder { key } => write!(f, "two saved orders use key {key}"),
+            StoreError::DuplicateBlob { key } => write!(f, "two saved blobs use key {key}"),
             StoreError::InvalidOrder { key, problem } => {
                 write!(f, "saved order {key} {problem}")
             }
             StoreError::DuplicateVolume { volume } => {
                 write!(f, "volume {volume} appears twice in the volume table")
             }
-            StoreError::HeaderTooLarge => f.write_str("too many volumes or orders for the header"),
+            StoreError::HeaderTooLarge => {
+                f.write_str("too many volumes, orders or blobs for the header")
+            }
             StoreError::Load(e) => write!(f, "cannot open index checkpoint: {e}"),
             StoreError::Rebuild(e) => write!(f, "index rebuild failed: {e}"),
         }

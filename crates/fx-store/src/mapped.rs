@@ -74,7 +74,8 @@ pub struct MappedIndex {
     cursors: Vec<(VolumeId, ResumeCursor)>,
     /// Indices into `columns` of the required columns, in [`Column::REQUIRED`] order.
     required: [usize; REQUIRED_COLUMNS],
-    /// Every column in table order (required ones first, then orders).
+    /// Every column in table order (required ones first, then orders and
+    /// blobs).
     columns: Vec<Stored>,
 }
 
@@ -278,13 +279,24 @@ impl MappedIndex {
     /// guarantees as [`order`](Self::order) apply.
     pub fn orders(&self) -> Vec<(u8, &[u32])> {
         (REQUIRED_COLUMNS..self.columns.len())
-            .map(|i| {
-                (
-                    self.columns[i].column.key_code(),
-                    bytemuck::cast_slice(self.bytes_at(i)),
-                )
+            .filter_map(|i| match self.columns[i].column {
+                Column::Order(key) => Some((key, bytemuck::cast_slice(self.bytes_at(i)))),
+                _ => None,
             })
             .collect()
+    }
+
+    /// The saved blob with key code `key` (see "Saved blobs" in
+    /// [`crate::layout`]), zero-copy; `None` when the file has none, as
+    /// every file written without blobs (0.6.0's included).
+    ///
+    /// [`open`](Self::open) checks only where the blob lies; its bytes are
+    /// covered by [`verify_checksums`](Self::verify_checksums). A caller
+    /// decoding it should reject bytes it does not understand.
+    pub fn blob(&self, key: u8) -> Option<&[u8]> {
+        (REQUIRED_COLUMNS..self.columns.len())
+            .find(|&i| self.columns[i].column == Column::Blob(key))
+            .map(|i| self.bytes_at(i))
     }
 
     /// The saved order with key code `key`.
@@ -583,6 +595,7 @@ fn decode_columns(
     let mut columns = Vec::with_capacity(table.len() / COLUMN_RECORD_SIZE);
     let mut required = [usize::MAX; REQUIRED_COLUMNS];
     let mut keys = HashSet::new();
+    let mut blob_keys = HashSet::new();
     for rec in table.chunks_exact(COLUMN_RECORD_SIZE) {
         let kind = get_u16(rec, COLUMN_KIND_FIELD);
         let key = rec[COLUMN_KEY_FIELD];
@@ -596,6 +609,13 @@ fn decode_columns(
                 )));
             }
             Some(slot) => required[slot] = i,
+            None if matches!(column, Column::Blob(_)) => {
+                if !blob_keys.insert(key) {
+                    return Err(LoadError::malformed(format!(
+                        "column {column} appears twice"
+                    )));
+                }
+            }
             None if !keys.insert(key) => {
                 return Err(LoadError::malformed(format!(
                     "column {column} appears twice"
@@ -666,7 +686,7 @@ fn decode_columns(
             Column::Live => elements >= id_bound.div_ceil(64),
             // Values are checked by `verify_checksums`; the length is O(1).
             Column::Order(_) => elements == live_count,
-            Column::NameBytes | Column::ExtBytes | Column::ExtOffsets => true,
+            Column::NameBytes | Column::ExtBytes | Column::ExtOffsets | Column::Blob(_) => true,
         };
         if !length_ok {
             return Err(LoadError::malformed(match column {

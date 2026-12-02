@@ -61,7 +61,11 @@ fn count_live(parts: &IndexParts) -> usize {
 
 /// Checks the column lengths, the entry count, the table uniqueness and
 /// that every saved order is a permutation of the live IDs.
-fn validate(input: &SaveInput<'_>, live_count: usize) -> Result<(), StoreError> {
+fn validate(
+    input: &SaveInput<'_>,
+    blobs: &[(u8, &[u8])],
+    live_count: usize,
+) -> Result<(), StoreError> {
     let p = input.parts;
     let n = p.id_bound();
     if n > (u32::MAX - 1) as usize {
@@ -97,6 +101,12 @@ fn validate(input: &SaveInput<'_>, live_count: usize) -> Result<(), StoreError> 
             return Err(StoreError::DuplicateOrder { key });
         }
     }
+    let mut blob_keys = HashSet::new();
+    for &(key, _) in blobs {
+        if !blob_keys.insert(key) {
+            return Err(StoreError::DuplicateBlob { key });
+        }
+    }
     for &(key, order) in input.orders {
         check_order(order, n, live_count, |i| p.is_live(i))
             .map_err(|problem| StoreError::InvalidOrder { key, problem })?;
@@ -111,7 +121,7 @@ fn validate(input: &SaveInput<'_>, live_count: usize) -> Result<(), StoreError> 
 }
 
 /// Every column in table order with its raw little-endian bytes.
-fn columns<'a>(input: &SaveInput<'a>) -> Vec<(Column, &'a [u8])> {
+fn columns<'a>(input: &SaveInput<'a>, blobs: &[(u8, &'a [u8])]) -> Vec<(Column, &'a [u8])> {
     let p = input.parts;
     let mut v: Vec<(Column, &'a [u8])> = vec![
         (Column::NameBytes, &p.name_bytes),
@@ -129,6 +139,9 @@ fn columns<'a>(input: &SaveInput<'a>) -> Vec<(Column, &'a [u8])> {
     ];
     for &(key, order) in input.orders {
         v.push((Column::Order(key), bytemuck::cast_slice(order)));
+    }
+    for &(key, bytes) in blobs {
+        v.push((Column::Blob(key), bytes));
     }
     v
 }
@@ -304,7 +317,25 @@ fn sync_dir(_target: &Path) -> io::Result<()> {
 /// one exception is [`StoreError::DirSync`]: the new file is already in
 /// place, but its rename may not survive a power loss.
 pub fn write_checkpoint(path: impl AsRef<Path>, input: &SaveInput<'_>) -> Result<u64, StoreError> {
-    write_checkpoint_with_stages(path, input, &mut |_| {})
+    write_inner(path.as_ref(), input, &[], &mut |_| {})
+}
+
+/// [`write_checkpoint`], also saving `blobs`: small opaque byte strings,
+/// each tagged with a `u8` key code, that [`MappedIndex::blob`] reads back
+/// (see "Saved blobs" in [`crate::layout`]). The engine saves the folder
+/// rules the index was built with this way (run 2.29).
+///
+/// Blob key codes must be unique among the blobs, else
+/// [`StoreError::DuplicateBlob`]; an order may use the same code. With no
+/// blobs the file is exactly the one [`write_checkpoint`] writes.
+///
+/// [`MappedIndex::blob`]: crate::MappedIndex::blob
+pub fn write_checkpoint_with_blobs(
+    path: impl AsRef<Path>,
+    input: &SaveInput<'_>,
+    blobs: &[(u8, &[u8])],
+) -> Result<u64, StoreError> {
+    write_inner(path.as_ref(), input, blobs, &mut |_| {})
 }
 
 /// A point in a checkpoint write that [`write_checkpoint_with_stages`]
@@ -335,19 +366,27 @@ pub fn write_checkpoint_with_stages(
     input: &SaveInput<'_>,
     on_stage: &mut dyn FnMut(WriteStage),
 ) -> Result<u64, StoreError> {
+    write_inner(path.as_ref(), input, &[], on_stage)
+}
+
+fn write_inner(
+    path: &Path,
+    input: &SaveInput<'_>,
+    blobs: &[(u8, &[u8])],
+    on_stage: &mut dyn FnMut(WriteStage),
+) -> Result<u64, StoreError> {
     if cfg!(target_endian = "big") {
         return Err(StoreError::BigEndianHost);
     }
-    let path = path.as_ref();
     let live = count_live(input.parts);
-    validate(input, live)?;
+    validate(input, blobs, live)?;
     let header_len = FIXED_HEADER_SIZE
         + input.volumes.len() * VOLUME_RECORD_SIZE
-        + (REQUIRED_COLUMNS + input.orders.len()) * COLUMN_RECORD_SIZE;
+        + (REQUIRED_COLUMNS + input.orders.len() + blobs.len()) * COLUMN_RECORD_SIZE;
     if header_len > MAX_HEADER_LEN {
         return Err(StoreError::HeaderTooLarge);
     }
-    let cols = columns(input);
+    let cols = columns(input, blobs);
     let (header, offsets, file_len) = build_header(input, &cols, live);
 
     let tmp = temp_path(path)?;
