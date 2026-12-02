@@ -102,7 +102,10 @@ fn nfs_sources_name_host_and_export() {
 
 #[test]
 fn webdav_sources_drop_scheme_and_user() {
-    let got = id("webdav", "https://me@dav.example.com/remote.php/dav/files/me/");
+    let got = id(
+        "webdav",
+        "https://me@dav.example.com/remote.php/dav/files/me/",
+    );
     assert_eq!(got.protocol, ShareProtocol::WebDav);
     assert_eq!(got.server, "dav.example.com");
     assert_eq!(got.share, "remote.php/dav/files/me");
@@ -185,11 +188,7 @@ fn a_share_mounted_at_a_new_path_is_the_same_folder() {
     // was left in /Volumes), through its Bonjour name, without the user.
     let later = vec![
         mount("/", "apfs", "/dev/disk3s1s1", MNT_LOCAL),
-        share(
-            "/Volumes/Media-1",
-            "smbfs",
-            "//NAS._smb._tcp.local/MEDIA",
-        ),
+        share("/Volumes/Media-1", "smbfs", "//NAS._smb._tcp.local/MEDIA"),
     ];
     assert_eq!(
         folder.path_in(&later),

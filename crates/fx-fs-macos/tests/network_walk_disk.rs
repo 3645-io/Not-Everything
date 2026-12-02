@@ -157,10 +157,7 @@ struct Paced {
 impl DirReader for Paced {
     fn list(&self, dir: &Path) -> io::Result<Listing> {
         let listing = BulkReader.list(dir);
-        let n = self
-            .reads
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
+        let n = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if n == self.after {
             if let Some(tell) = self.tell.lock().unwrap().take() {
                 let _ = tell.send(());
@@ -185,7 +182,9 @@ fn hdiutil_attach(image: &Path, mount_point: &Path) -> io::Result<()> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(String::from_utf8_lossy(&out.stderr).into_owned()))
+        Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ))
     }
 }
 

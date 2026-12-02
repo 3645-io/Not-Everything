@@ -349,7 +349,13 @@ mod tests {
                 hours: MAX_EVERY_HOURS
             }
         );
-        assert_eq!(Schedule::daily(31, 99), Schedule::Daily { hour: 23, minute: 59 });
+        assert_eq!(
+            Schedule::daily(31, 99),
+            Schedule::Daily {
+                hour: 23,
+                minute: 59
+            }
+        );
     }
 
     #[test]
@@ -384,7 +390,10 @@ mod tests {
         // A scan at exactly 04:00 is today's.
         assert_eq!(four.next_due(Some(at(0, 4, 0)), &clock), Some(at(1, 4, 0)));
         let late = Schedule::daily(23, 30);
-        assert_eq!(late.next_due(Some(at(0, 23, 45)), &clock), Some(at(1, 23, 30)));
+        assert_eq!(
+            late.next_due(Some(at(0, 23, 45)), &clock),
+            Some(at(1, 23, 30))
+        );
     }
 
     #[test]

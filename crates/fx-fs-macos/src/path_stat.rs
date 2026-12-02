@@ -524,10 +524,7 @@ impl PathStat for MacPathStat {
         let path = clean(path);
         // Before any system call on the path: see "Network shares".
         if self.network.holds(path.as_os_str().as_bytes()) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                NetworkPathError,
-            ));
+            return Err(io::Error::new(io::ErrorKind::Unsupported, NetworkPathError));
         }
         let c = c_path(&path)?;
         let Some(st) = lstat(&c)? else {

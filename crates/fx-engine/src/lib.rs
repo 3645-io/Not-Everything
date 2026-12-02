@@ -96,6 +96,7 @@ mod checkpoint;
 mod config;
 mod health;
 mod memory;
+pub mod network_jobs;
 mod paths;
 mod priority;
 pub mod qos;

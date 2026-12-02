@@ -116,7 +116,11 @@ fn listed(name: &str, kind: EntryKind, file_id: u64) -> ListedEntry {
     ListedEntry {
         name: name.into(),
         kind,
-        size: if kind == EntryKind::File { 1000 + file_id } else { 0 },
+        size: if kind == EntryKind::File {
+            1000 + file_id
+        } else {
+            0
+        },
         modified: 1_790_000_000,
         created: 1_780_000_000,
         file_id,
@@ -193,7 +197,11 @@ fn options(read_timeout: Duration, chunk: usize) -> WalkOptions {
 }
 
 /// Walks `share`, collecting every chunk.
-fn run(share: Arc<FakeShare>, opts: &WalkOptions, cancel: &AtomicBool) -> (WalkReport, Vec<WalkChunk>) {
+fn run(
+    share: Arc<FakeShare>,
+    opts: &WalkOptions,
+    cancel: &AtomicBool,
+) -> (WalkReport, Vec<WalkChunk>) {
     let mut chunks = Vec::new();
     let report = walk(share, &root(), opts, cancel, &mut |c| chunks.push(c));
     (report, chunks)
@@ -224,7 +232,11 @@ fn walks_the_whole_folder_parent_before_child_in_chunks() {
     assert!(matches!(report.end, WalkEnd::Finished), "{:?}", report.end);
     assert_eq!(report.entries, total as u64);
     assert_eq!(report.dirs_listed, 81);
-    assert!(chunks.iter().all(|c| !c.entries.is_empty() && c.entries.len() <= 1_000));
+    assert!(
+        chunks
+            .iter()
+            .all(|c| !c.entries.is_empty() && c.entries.len() <= 1_000)
+    );
     assert!(chunks.len() >= total / 1_000);
     assert!(chunks.iter().all(|c| c.unread.is_empty()));
 
@@ -256,8 +268,15 @@ fn every_read_runs_on_one_background_thread() {
     assert!(matches!(report.end, WalkEnd::Finished));
     let threads = share.threads.lock().unwrap();
     assert!(threads.len() > 1);
-    assert!(threads.iter().all(|t| *t == threads[0]), "one reader thread");
-    assert_ne!(threads[0], thread::current().id(), "not the caller's thread");
+    assert!(
+        threads.iter().all(|t| *t == threads[0]),
+        "one reader thread"
+    );
+    assert_ne!(
+        threads[0],
+        thread::current().id(),
+        "not the caller's thread"
+    );
     assert!(share.background.lock().unwrap().iter().all(|b| *b));
 }
 
@@ -277,7 +296,11 @@ fn without_a_volume_keys_use_the_share_device() {
         &mut |c| chunks.push(c),
     );
     assert!(matches!(report.end, WalkEnd::Finished));
-    assert!(entries(&chunks).iter().all(|e| e.key.volume == VolumeId(SHARE_DEV)));
+    assert!(
+        entries(&chunks)
+            .iter()
+            .all(|e| e.key.volume == VolumeId(SHARE_DEV))
+    );
 }
 
 #[test]
@@ -385,7 +408,10 @@ fn a_folder_that_cant_be_read_is_reported_unread_and_the_walk_goes_on() {
     );
     assert!(matches!(report.end, WalkEnd::Finished), "{:?}", report.end);
     let all = entries(&chunks);
-    let dir1 = all.iter().find(|e| e.name == "dir1").expect("listed in the root");
+    let dir1 = all
+        .iter()
+        .find(|e| e.name == "dir1")
+        .expect("listed in the root");
     let unread: Vec<FileKey> = chunks.iter().flat_map(|c| c.unread.clone()).collect();
     assert_eq!(unread, vec![dir1.key]);
     assert_eq!(report.unread, 1);

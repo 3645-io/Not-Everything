@@ -63,22 +63,29 @@ fn paths_on_a_network_mount_are_refused_without_a_stat() {
     let entry = stat.stat(&lookalike).unwrap().expect("a folder");
     assert_eq!(entry.name, "Media Archive");
     assert!(stat.stat(scratch.path()).unwrap().is_some());
-    assert!(stat.stat(&scratch.path().join("nothing")).unwrap().is_none());
+    assert!(
+        stat.stat(&scratch.path().join("nothing"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn the_data_volume_spelling_of_a_share_path_is_refused() {
     let stat = MacPathStat::with_network_mounts(vec![PathBuf::from("/Volumes/NE-test-share")]);
     // Neither exists; a stat would say `Ok(None)`.
-    assert!(refused(
-        stat.stat(Path::new("/System/Volumes/Data/Volumes/NE-test-share/x"))
-    ));
+    assert!(refused(stat.stat(Path::new(
+        "/System/Volumes/Data/Volumes/NE-test-share/x"
+    ))));
     assert!(refused(stat.stat(Path::new("/Volumes/NE-test-share/x"))));
-    assert!(stat.stat(Path::new("/Volumes/NE-test-share-2/x")).unwrap().is_none());
+    assert!(
+        stat.stat(Path::new("/Volumes/NE-test-share-2/x"))
+            .unwrap()
+            .is_none()
+    );
 
-    let data = MacPathStat::with_network_mounts(vec![PathBuf::from(
-        "/System/Volumes/Data/NE-test-home",
-    )]);
+    let data =
+        MacPathStat::with_network_mounts(vec![PathBuf::from("/System/Volumes/Data/NE-test-home")]);
     assert!(refused(data.stat(Path::new("/NE-test-home/me/file"))));
 }
 

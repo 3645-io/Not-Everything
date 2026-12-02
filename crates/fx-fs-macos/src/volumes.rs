@@ -405,7 +405,8 @@ impl NetworkFolder {
     /// joined with its path. `None` while the share isn't mounted.
     #[must_use]
     pub fn path_in(&self, mounts: &[MountInfo]) -> Option<PathBuf> {
-        self.mount_in(mounts).map(|m| m.mount_point.join(&self.path))
+        self.mount_in(mounts)
+            .map(|m| m.mount_point.join(&self.path))
     }
 
     /// The first mount of the folder's share in `mounts`.
