@@ -258,11 +258,28 @@ pub enum Surface {
     ChannelRc,
     /// A beta's channel tag (`.ne-channel.beta`).
     ChannelBeta,
+    /// A Settings list's well (`.ne-list`, `.ne-patterns`): pressed in.
+    ListWell,
+    /// A selected row of a Settings list (`.ne-list-row[aria-selected]`).
+    ListRowSelected,
+    /// A Settings list's row under the pointer (`.ne-list-row:hover`,
+    /// `.ne-pattern:hover`).
+    ListRowHover,
+    /// The + and − buttons' raised group (`.ne-pm`).
+    PlusMinus,
+    /// A small field at rest (`.ne-add input`, `.ne-time`).
+    FieldSmall,
+    /// A small field with the focus.
+    FieldSmallFocused,
+    /// The quiet tag "Not connected" (`.tag.quiet`).
+    TagQuiet,
+    /// The caution tag "Not answering" (`.tag.caution`).
+    TagCaution,
 }
 
 impl Surface {
     /// Every surface.
-    pub const ALL: FixedList<Surface, 29> = FixedList([
+    pub const ALL: FixedList<Surface, 37> = FixedList([
         Surface::Panel,
         Surface::TopBar,
         Surface::Field,
@@ -292,6 +309,14 @@ impl Surface {
         Surface::Dot,
         Surface::ChannelRc,
         Surface::ChannelBeta,
+        Surface::ListWell,
+        Surface::ListRowSelected,
+        Surface::ListRowHover,
+        Surface::PlusMinus,
+        Surface::FieldSmall,
+        Surface::FieldSmallFocused,
+        Surface::TagQuiet,
+        Surface::TagCaution,
     ]);
 
     /// The surface's style in `theme`.
@@ -444,6 +469,48 @@ impl Surface {
             ),
             Surface::ChannelRc => (fill(Token::Green), None, Corners::all(RADIUS_SM), vec![]),
             Surface::ChannelBeta => (fill(Token::Vol), None, Corners::all(RADIUS_SM), vec![]),
+            Surface::ListWell => (
+                fill(Token::Well),
+                None,
+                Corners::all(RADIUS_MD),
+                shadow(ShadowToken::Pressed),
+            ),
+            Surface::ListRowSelected => (
+                fill(Token::GreenWash),
+                border(rim, Token::GreenInk),
+                Corners::all(RADIUS_SM),
+                vec![],
+            ),
+            Surface::ListRowHover => (fill(Token::Panel), None, Corners::all(RADIUS_SM), vec![]),
+            Surface::PlusMinus => (
+                fill(Token::Panel),
+                None,
+                Corners::all(RADIUS_SM),
+                shadow(ShadowToken::Raised),
+            ),
+            Surface::FieldSmall => (
+                fill(Token::Well),
+                border(1.0, Token::Edge),
+                Corners::all(RADIUS_SM),
+                shadow(ShadowToken::Pressed),
+            ),
+            Surface::FieldSmallFocused => {
+                let mut shadows = shadow(ShadowToken::Pressed);
+                shadows.push(Shadow::ring(metrics::FOCUS_RING_WIDTH, c(Token::GreenInk)));
+                (
+                    fill(Token::Well),
+                    border(1.0, Token::GreenInk),
+                    Corners::all(RADIUS_SM),
+                    shadows,
+                )
+            }
+            Surface::TagQuiet => (fill(Token::Well), None, Corners::all(RADIUS_SM), vec![]),
+            Surface::TagCaution => (
+                fill(Token::CautionWash),
+                None,
+                Corners::all(RADIUS_SM),
+                vec![],
+            ),
         };
         SurfaceStyle {
             fill,
@@ -900,6 +967,16 @@ pub fn render_glyph(glyph: Glyph, size: f64, scale: f64) -> Pixmap {
                 .collect::<Vec<_>>()
         })
         .collect();
+    // The filled part (the Appearance tab's half disc): covered inside its
+    // outline, with a half-pixel edge.
+    let fill_segments: Vec<[(f64, f64); 2]> = flatten(&glyph.fill_path(), 0.02)
+        .iter()
+        .flat_map(|line| {
+            line.windows(2)
+                .map(|w| [(w[0].x * k, w[0].y * k), (w[1].x * k, w[1].y * k)])
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let mut data = Vec::with_capacity(side * side * 4);
     for y in 0..side {
         for x in 0..side {
@@ -908,7 +985,16 @@ pub fn render_glyph(glyph: Glyph, size: f64, scale: f64) -> Pixmap {
                 .iter()
                 .map(|s| segment_distance(p, s[0], s[1]))
                 .fold(f64::INFINITY, f64::min);
-            let a = ((half + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let mut cover = (half + 0.5 - d).clamp(0.0, 1.0);
+            if !fill_segments.is_empty() {
+                let edge = fill_segments
+                    .iter()
+                    .map(|s| segment_distance(p, s[0], s[1]))
+                    .fold(f64::INFINITY, f64::min);
+                let signed = if inside(p, &fill_segments) { edge } else { -edge };
+                cover = cover.max((0.5 + signed).clamp(0.0, 1.0));
+            }
+            let a = (cover * 255.0).round() as u8;
             data.extend_from_slice(&[0, 0, 0, a]);
         }
     }
@@ -917,6 +1003,20 @@ pub fn render_glyph(glyph: Glyph, size: f64, scale: f64) -> Pixmap {
         height: side,
         data,
     }
+}
+
+/// Whether `p` is inside the closed outline of `segments` (even-odd).
+fn inside(p: (f64, f64), segments: &[[(f64, f64); 2]]) -> bool {
+    let mut crossings = 0;
+    for [a, b] in segments {
+        if (a.1 > p.1) != (b.1 > p.1) {
+            let x = a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0);
+            if x > p.0 {
+                crossings += 1;
+            }
+        }
+    }
+    crossings % 2 == 1
 }
 
 /// The distance from `p` to the segment `a`–`b`.

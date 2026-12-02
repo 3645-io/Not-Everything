@@ -324,3 +324,86 @@ fn every_glyph_fits_its_grid_with_its_stroke() {
         }
     }
 }
+
+fn end_of(ops: &[PathOp]) -> Vec<Point> {
+    corners(ops).into_iter().flatten().collect()
+}
+
+#[test]
+fn the_settings_glyphs_are_the_toolbar_boards_paths() {
+    // Plus, minus and the remove mark: straight lines on the grid.
+    assert_eq!(
+        corners(&Glyph::Plus.path()),
+        vec![vec![p(10.0, 5.0), p(10.0, 15.0)], vec![p(5.0, 10.0), p(15.0, 10.0)]]
+    );
+    assert_eq!(corners(&Glyph::Minus.path()), vec![vec![p(5.0, 10.0), p(15.0, 10.0)]]);
+    assert_eq!(
+        corners(&Glyph::Close.path()),
+        vec![vec![p(6.0, 6.0), p(14.0, 14.0)], vec![p(14.0, 6.0), p(6.0, 14.0)]]
+    );
+    for g in [Glyph::Plus, Glyph::Minus, Glyph::Close] {
+        assert_eq!(g.stroke_width(), 2.0);
+    }
+    for g in [Glyph::TabGeneral, Glyph::TabExclude, Glyph::TabNetwork, Glyph::FolderPlain] {
+        assert_eq!(g.stroke_width(), STROKE_WIDTH);
+    }
+}
+
+#[test]
+fn the_updates_glyph_arcs_end_where_the_svg_says() {
+    let lines = corners(&Glyph::TabUpdates.path());
+    let first = &lines[0];
+    assert!((first[0].x - 15.25).abs() < 1e-9 && (first[0].y - 7.5).abs() < 1e-9);
+    let last = first.last().unwrap();
+    assert!((last.x - 4.9).abs() < 1e-9 && (last.y - 6.1).abs() < 1e-9, "{last:?}");
+    let second = &lines[1];
+    assert!((second[0].x - 4.75).abs() < 1e-9 && (second[0].y - 12.5).abs() < 1e-9);
+    let end = second.last().unwrap();
+    assert!((end.x - 15.1).abs() < 1e-9 && (end.y - 13.9).abs() < 1e-9, "{end:?}");
+    // The two arrow heads are three-point polylines.
+    assert!(close(&lines[2..3], &[vec![p(4.4, 3.4), p(4.4, 6.5), p(7.5, 6.5)]]));
+    assert!(close(&lines[3..4], &[vec![p(15.6, 16.6), p(15.6, 13.5), p(12.5, 13.5)]]));
+}
+
+#[test]
+fn the_network_glyph_has_a_globe_a_line_and_a_meridian() {
+    let lines = corners(&Glyph::TabNetwork.path());
+    assert_eq!(lines.len(), 3);
+    assert!(close(&lines[1..2], &[vec![p(3.0, 10.0), p(17.0, 10.0)]]));
+    let meridian = &lines[2];
+    assert_eq!(meridian[0], p(10.0, 3.0));
+    assert_eq!(*meridian.last().unwrap(), p(10.0, 3.0), "closed");
+    let has = |x: f64, y: f64| meridian.iter().any(|q| (q.x - x).abs() < 1e-9 && (q.y - y).abs() < 1e-9);
+    assert!(has(12.85, 10.0));
+    assert!(has(7.15, 10.0));
+    assert!(has(10.0, 17.0));
+}
+
+#[test]
+fn only_the_appearance_glyph_is_filled_and_its_half_disc_is_on_the_left() {
+    for glyph in Glyph::ALL {
+        assert_eq!(
+            !glyph.fill_path().is_empty(),
+            glyph == Glyph::TabAppearance,
+            "{glyph:?}"
+        );
+    }
+    let outline = end_of(&Glyph::TabAppearance.fill_path());
+    assert_eq!(outline[0], p(10.0, 3.0));
+    assert!(outline.iter().all(|pt| pt.x <= 10.0 + 1e-9), "the left half");
+    assert!(outline.iter().any(|pt| (pt.x - 3.0).abs() < 1e-6 && (pt.y - 10.0).abs() < 1e-6));
+}
+
+#[test]
+fn the_server_glyph_has_two_boxes_and_two_dots() {
+    let lines = corners(&Glyph::Server.path());
+    assert_eq!(lines.len(), 4);
+    assert!(close(&lines[2..3], &[vec![p(6.0, 6.25), p(6.01, 6.25)]]));
+    assert!(close(&lines[3..4], &[vec![p(6.0, 13.75), p(6.01, 13.75)]]));
+}
+
+#[test]
+fn the_plain_folder_has_no_inner_line() {
+    assert_eq!(corners(&Glyph::FolderPlain.path()).len(), 1);
+    assert_eq!(corners(&Glyph::Folder.path()).len(), 2);
+}

@@ -106,6 +106,10 @@ fn flat_surfaces_need_no_image() {
         Surface::Callout,
         Surface::ChannelRc,
         Surface::ChannelBeta,
+        Surface::ListRowSelected,
+        Surface::ListRowHover,
+        Surface::TagQuiet,
+        Surface::TagCaution,
     ];
     for s in Surface::ALL {
         assert_eq!(
