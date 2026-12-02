@@ -1097,7 +1097,7 @@ impl WinController {
     /// shows.
     pub(crate) fn refresh_look(&self) {
         let mtm = MainThreadMarker::from(self);
-        let Some(settings) = self.with_resident(|r| r.settings) else {
+        let Some(settings) = self.with_resident(|r| r.settings.clone()) else {
             return;
         };
         set_dock_tile(
@@ -1151,7 +1151,7 @@ impl WinController {
     fn settings_state(&self) -> Option<ViewState> {
         let dark = is_dark(MainThreadMarker::from(self));
         self.with_resident(|r| ViewState {
-            settings: r.settings,
+            settings: r.settings.clone(),
             recording: r.recorder.is_recording().then(|| r.recorder.held()),
             hotkey_error: r.hotkey_error,
             login: login_state(r.login),

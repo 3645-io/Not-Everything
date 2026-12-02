@@ -131,6 +131,7 @@ pub mod daily_save;
 pub mod data_folder;
 pub mod dock_ribbon;
 pub mod file_glyph;
+pub mod folder_rules;
 pub mod formats;
 #[cfg(feature = "measure")]
 pub mod frame_stats;
@@ -148,11 +149,15 @@ pub mod memory_relief;
 pub mod menu;
 #[cfg(feature = "measure")]
 pub mod model;
+pub mod network_folder;
 pub mod notices;
 pub mod onboarding;
+pub mod pattern_text;
+pub mod profiles;
 pub mod quick_look;
 pub mod quit;
 pub mod settings;
+pub mod settings_pages;
 pub mod settings_view;
 pub mod shortcut_recorder;
 #[cfg(feature = "measure")]
