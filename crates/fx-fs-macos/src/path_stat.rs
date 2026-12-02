@@ -64,12 +64,32 @@
 //! ([`crate::cloud::disable_dataless_materialization`]), the same policy
 //! the scanner applies, and dataless items carry
 //! [`EntryFlags::DATALESS`].
+//!
+//! # Network shares
+//!
+//! A path on a network mount (a share, or an automount such as the home
+//! folders' map: `MNT_LOCAL` clear), or the mount point itself, is never
+//! stat'ed: a stat there can wait on the server for as long as it is
+//! away, and the writer, which calls this for every change on the Mac,
+//! would wait with it (runs 6.1 and 6.2). Such a path returns an error
+//! that [`is_network_path_error`] recognizes, of kind
+//! [`io::ErrorKind::Unsupported`], so the writer leaves the index as it
+//! is; folders on shares are the network walker's ([`crate::network`]).
+//! The check is on the path's text against the mount table, so nothing on
+//! the share is touched, and the path's `/System/Volumes/Data` spelling
+//! is caught too.
+//!
+//! The mount table is read with `getfsstat(MNT_NOWAIT)`, which doesn't
+//! ask any server, and read again only after a file system was mounted or
+//! unmounted: a kqueue registered for `EVFILT_FS` before the first read
+//! says so, and is polled without waiting at each stat (one system call,
+//! well under the four the stat itself makes).
 
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, c_int};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path};
-use std::sync::Mutex;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fx_fs::PathStat;
 use fx_model::{Entry, EntryFlags, EntryKind, FileKey, VolumeId};
@@ -82,20 +102,244 @@ const UF_IMMUTABLE: u32 = 0x0000_0002;
 const SF_IMMUTABLE: u32 = 0x0002_0000;
 
 /// `fx_fs::PathStat` over `lstat`. See the module docs.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct MacPathStat {
-    _private: (),
+    network: NetworkMounts,
 }
 
 impl MacPathStat {
     /// A path stat that never materializes cloud files (switches off
     /// dataless materialization for the process; `lstat` alone would not
-    /// trigger a download either).
+    /// trigger a download either) and never stats a path on one of the
+    /// system's network mounts ([Network shares](#network-shares)).
     #[must_use]
     pub fn new() -> MacPathStat {
         let _ = crate::cloud::disable_dataless_materialization();
-        MacPathStat { _private: () }
+        MacPathStat {
+            network: NetworkMounts::System,
+        }
     }
+
+    /// The same, counting the folders `mount_points` (absolute) as the
+    /// network mounts instead of the system's: for tests, which have no
+    /// share to mount.
+    #[must_use]
+    pub fn with_network_mounts(mount_points: Vec<PathBuf>) -> MacPathStat {
+        let _ = crate::cloud::disable_dataless_materialization();
+        let points = mount_points
+            .iter()
+            .map(|p| clean(p).as_os_str().as_bytes().to_vec())
+            .collect();
+        MacPathStat {
+            network: NetworkMounts::Fixed(Arc::new(points)),
+        }
+    }
+}
+
+/// Which mount points [`MacPathStat`] counts as network mounts.
+#[derive(Debug, Clone)]
+enum NetworkMounts {
+    /// The system's, from the mount table ([`SystemMounts`]).
+    System,
+    /// A fixed list of mount points (tests).
+    Fixed(Arc<Vec<Vec<u8>>>),
+}
+
+impl NetworkMounts {
+    /// Whether `path` (absolute, cleaned) is a network mount point or
+    /// lies below one.
+    fn holds(&self, path: &[u8]) -> bool {
+        match self {
+            NetworkMounts::System => SystemMounts::get().holds(path),
+            NetworkMounts::Fixed(points) => on_mount(path, points),
+        }
+    }
+}
+
+/// The error a refused stat returns ([Network shares](#network-shares)).
+#[derive(Debug)]
+pub struct NetworkPathError;
+
+impl std::fmt::Display for NetworkPathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the path is on a network share: the writer never stats it")
+    }
+}
+
+impl std::error::Error for NetworkPathError {}
+
+/// Whether `err` is a stat [`MacPathStat`] refused because the path is on
+/// a network share.
+#[must_use]
+pub fn is_network_path_error(err: &io::Error) -> bool {
+    err.get_ref().is_some_and(|e| e.is::<NetworkPathError>())
+}
+
+/// The Data volume's mount point: `/System/Volumes/Data/Volumes/NAS` is
+/// `/Volumes/NAS` from `/`.
+const DATA: &[u8] = b"/System/Volumes/Data";
+
+/// `path` without a leading `/System/Volumes/Data` (as `/` sees it), or
+/// `path` itself.
+fn from_root(path: &[u8]) -> &[u8] {
+    match path.strip_prefix(DATA) {
+        Some(rest) if rest.first() == Some(&b'/') => rest,
+        _ => path,
+    }
+}
+
+/// Whether `path` is `point` or lies below it.
+fn is_under(path: &[u8], point: &[u8]) -> bool {
+    match path.strip_prefix(point) {
+        Some(rest) => rest.is_empty() || rest.first() == Some(&b'/') || point.ends_with(b"/"),
+        None => false,
+    }
+}
+
+/// Whether `path` is one of `points` or lies below one, comparing both in
+/// their spelling from `/` too.
+fn on_mount(path: &[u8], points: &[Vec<u8>]) -> bool {
+    let rooted = from_root(path);
+    points.iter().any(|point| {
+        // `/` itself is never a network mount; a table saying so would
+        // refuse every path.
+        point.as_slice() != b"/" && {
+            let point_rooted = from_root(point);
+            is_under(path, point) || is_under(rooted, point) || is_under(rooted, point_rooted)
+        }
+    })
+}
+
+/// The system's network mount points, read again after each mount or
+/// unmount. See [Network shares](#network-shares).
+struct SystemMounts {
+    /// A kqueue registered for `EVFILT_FS`, or -1 when none could be made
+    /// (then the table is read at every check).
+    kq: c_int,
+    /// The network mount points; `None` until first read.
+    points: Mutex<Option<Vec<Vec<u8>>>>,
+}
+
+impl SystemMounts {
+    /// The process's one table.
+    fn get() -> &'static SystemMounts {
+        static TABLE: OnceLock<SystemMounts> = OnceLock::new();
+        TABLE.get_or_init(SystemMounts::new)
+    }
+
+    /// Registers for mount events before anything reads the table, so no
+    /// mount between the two is missed.
+    fn new() -> SystemMounts {
+        // SAFETY: plain system call with no arguments.
+        let kq = unsafe { libc::kqueue() };
+        let kq = if kq >= 0 && register_fs_events(kq) {
+            kq
+        } else {
+            if kq >= 0 {
+                // SAFETY: a descriptor made just above and owned here.
+                unsafe {
+                    libc::close(kq);
+                }
+            }
+            -1
+        };
+        SystemMounts {
+            kq,
+            points: Mutex::new(None),
+        }
+    }
+
+    /// Whether `path` is on a network mount, after reading the table again
+    /// if a file system was mounted or unmounted since the last read.
+    fn holds(&self, path: &[u8]) -> bool {
+        let mut points = self.points.lock().unwrap_or_else(PoisonError::into_inner);
+        if points.is_none() || self.changed() {
+            let fresh = read_network_mounts();
+            match (fresh, points.as_mut()) {
+                (Some(fresh), _) => *points = Some(fresh),
+                // A failed read keeps the last table.
+                (None, Some(_)) => {}
+                (None, None) => *points = Some(Vec::new()),
+            }
+        }
+        points.as_deref().is_some_and(|p| on_mount(path, p))
+    }
+
+    /// Whether a mount event came since the last look (draining them); true
+    /// without a kqueue.
+    fn changed(&self) -> bool {
+        if self.kq < 0 {
+            return true;
+        }
+        let zero = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let mut any = false;
+        loop {
+            // SAFETY: `kevent` is plain old data; all-zero is valid.
+            let mut events: [libc::kevent; 4] = unsafe { std::mem::zeroed() };
+            // SAFETY: `self.kq` is open, the event list holds 4 entries
+            // and the zero timeout makes the call return at once.
+            let n = unsafe {
+                libc::kevent(
+                    self.kq,
+                    std::ptr::null(),
+                    0,
+                    events.as_mut_ptr(),
+                    4,
+                    &raw const zero,
+                )
+            };
+            if n < 0 {
+                // Unknown: read the table again.
+                return true;
+            }
+            if n == 0 {
+                return any;
+            }
+            any = true;
+        }
+    }
+}
+
+/// Registers `kq` for file-system events (mounts and unmounts among them).
+fn register_fs_events(kq: c_int) -> bool {
+    // SAFETY: `kevent` is plain old data; all-zero is valid.
+    let mut change: libc::kevent = unsafe { std::mem::zeroed() };
+    change.ident = 0;
+    change.filter = libc::EVFILT_FS;
+    change.flags = libc::EV_ADD | libc::EV_CLEAR;
+    let zero = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `kq` is open, `change` is one valid change and no events are
+    // asked for.
+    let rc = unsafe {
+        libc::kevent(
+            kq,
+            &raw const change,
+            1,
+            std::ptr::null_mut(),
+            0,
+            &raw const zero,
+        )
+    };
+    rc == 0
+}
+
+/// The network mount points in the mount table; `None` if it can't be
+/// read.
+fn read_network_mounts() -> Option<Vec<Vec<u8>>> {
+    let mounts = crate::volumes::list_mounts().ok()?;
+    Some(
+        mounts
+            .into_iter()
+            .filter(|m| m.flags.network && !m.is_root)
+            .map(|m| m.mount_point.as_os_str().as_bytes().to_vec())
+            .collect(),
+    )
 }
 
 impl Default for MacPathStat {
@@ -278,6 +522,13 @@ impl PathStat for MacPathStat {
             ));
         }
         let path = clean(path);
+        // Before any system call on the path: see "Network shares".
+        if self.network.holds(path.as_os_str().as_bytes()) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                NetworkPathError,
+            ));
+        }
         let c = c_path(&path)?;
         let Some(st) = lstat(&c)? else {
             return Ok(None);
