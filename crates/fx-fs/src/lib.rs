@@ -11,6 +11,13 @@
 //! Its [`Verdict`] tells a walker whether to emit an entry, skip just that
 //! entry, skip a whole subtree, or traverse a directory without emitting it.
 //!
+//! The user's folder rules (run 2.29) build on it: [`FolderRules`] holds
+//! the folders left out, the folders added back inside them and the name
+//! patterns ([`parse_pattern`], a simplified gitignore), compiles into
+//! [`Exclusions`] and saves itself as bytes with the index.
+//! [`VolumeEnumerator::enumerate_with_rules`] walks with them and reports
+//! what a pattern pruned.
+//!
 //! Finally it holds the shared reconcile logic the engine applies to change
 //! batches: [`PathStat`] resolves one path on disk (lstat semantics),
 //! [`reconcile_path`] turns that result plus the indexed entry into a
@@ -20,15 +27,22 @@
 //!
 //! Clean-room: written from docs/PLAN.md ("Proposed architecture",
 //! "Platform traits", the "Exclusions ... and include-only folders" feature
-//! row) and voidtools' public Indexes support page only.
+//! row, the plan for run 2.29) and voidtools' public Indexes support page
+//! only.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod exclude;
+mod pattern;
 mod reconcile;
+mod rules;
 mod traits;
 
-pub use exclude::{ExclusionConfig, ExclusionError, Exclusions, Verdict};
+pub use exclude::{
+    Cause, ExclusionConfig, ExclusionError, Exclusions, FolderState, PathVerdict, Verdict,
+};
+pub use pattern::{MAX_PATTERN_LEN, PatternError, PatternInfo, PatternScope, parse_pattern};
 pub use reconcile::{PathReconcile, SubtreeDiff, diff_subtree, reconcile_path};
+pub use rules::FolderRules;
 pub use traits::{AccessState, ChangeSource, PathStat, PermissionProbe, Result, VolumeEnumerator};
