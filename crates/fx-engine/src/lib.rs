@@ -101,6 +101,7 @@ mod priority;
 pub mod qos;
 mod query;
 mod reader;
+pub mod schedule;
 mod snapshot;
 mod writer;
 
