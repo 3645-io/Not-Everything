@@ -20,7 +20,7 @@
 //! - The MVP is read-only: no command deletes, renames, moves or trashes a
 //!   file.
 
-use fx_ui_macos::main_menu::{Command, Item, MenuKind, Shortcut, Submenu, main_menu};
+use fx_ui_macos::main_menu::{Command, Item, MenuKind, Shortcut, Submenu, main_menu, main_menu_with_updates};
 
 const APP: &str = "Not-Everything";
 
@@ -115,6 +115,31 @@ fn settings_item_only_when_asked() {
 }
 
 #[test]
+fn check_for_updates_sits_under_about_when_the_app_has_an_updater() {
+    let menus = main_menu_with_updates(APP, true, true);
+    assert_eq!(
+        titles(&menus[0])[..3],
+        ["About Not-Everything", "Check for Updates\u{2026}", "Settings\u{2026}"]
+    );
+    assert_eq!(
+        commands(&menus[0])[..3],
+        [Command::About, Command::CheckForUpdates, Command::Settings]
+    );
+}
+
+#[test]
+fn no_updater_no_check_for_updates_item() {
+    for menus in [main_menu(APP, true), main_menu_with_updates(APP, true, false)] {
+        for menu in &menus {
+            assert!(!commands(menu).contains(&Command::CheckForUpdates));
+            assert!(!titles(menu).iter().any(|t| t.contains("Updates")));
+        }
+    }
+    // The measurement modes have no settings and no updater.
+    assert!(!commands(&main_menu(APP, false)[0]).contains(&Command::CheckForUpdates));
+}
+
+#[test]
 fn file_edit_and_window_items() {
     let menus = main_menu(APP, true);
     assert_eq!(titles(&menus[1]), ["Close Window"]);
@@ -133,6 +158,7 @@ fn standard_selectors() {
     let expected = [
         (Command::About, "showAbout:"),
         (Command::Settings, "showSettings:"),
+        (Command::CheckForUpdates, "checkForUpdates:"),
         (Command::Hide, "hide:"),
         (Command::HideOthers, "hideOtherApplications:"),
         (Command::ShowAll, "unhideAllApplications:"),
@@ -185,6 +211,7 @@ fn standard_shortcuts() {
     assert_eq!(Command::Minimize.shortcut(), cmd("m"));
     for none in [
         Command::About,
+        Command::CheckForUpdates,
         Command::ShowAll,
         Command::Zoom,
         Command::BringAllToFront,
@@ -206,7 +233,7 @@ fn shortcuts_are_unique() {
 
 #[test]
 fn every_command_is_in_the_menu_once() {
-    let menus = main_menu(APP, true);
+    let menus = main_menu_with_updates(APP, true, true);
     let all: Vec<Command> = menus.iter().flat_map(commands).collect();
     for command in Command::ALL {
         assert_eq!(

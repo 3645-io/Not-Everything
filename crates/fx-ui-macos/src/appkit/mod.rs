@@ -8,6 +8,7 @@
 //! - [`app`]: what the `fx-ui-macos` binary runs: an engine over a root.
 //! - [`summon`]: registers the global summon hotkey; [`login_item`]: wraps
 //!   `SMAppService` for Launch at Login.
+//! - [`updates`]: the Sparkle updater, loaded from the bundle at run time.
 //! - [`time_zone`]: the local time zone for the results table's dates.
 //! - `spike` (`measure` builds only): the Phase 0 UI spike window the
 //!   `table_spike` example measures.
@@ -18,4 +19,5 @@ pub mod login_item;
 pub mod spike;
 pub mod summon;
 pub mod time_zone;
+pub mod updates;
 pub mod window;

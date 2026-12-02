@@ -8,7 +8,7 @@
 //!
 //! The measurement options (`--synthetic`, `--page-cost-ms`, `--autoscroll`,
 //! `--launch-probe`, `--gate-probe`, `--summon-probe`, `--sort-probe`,
-//! `--data-dir`, `--window` and `--query`) exist only in builds with the
+//! `--data-dir`, `--window`, `--query` and `--update-feed`) exist only in builds with the
 //! `measure` feature, which the gate scripts turn on. Release builds leave it
 //! off, so they reject those options as unknown and carry none of the code
 //! behind them.
@@ -35,6 +35,7 @@ pub const USAGE: &str = "\
 usage: fx-ui-macos [--root PATH] [--synthetic N] [--page-cost-ms MS] [--autoscroll] [--launch-probe]
                    [--gate-probe OUT | --summon-probe OUT | --sort-probe OUT]
                    [--data-dir DIR] [--window hidden|search] [--query TEXT]
+                   [--update-feed URL]
 
   --root PATH         folder or volume to index (default /)
   --synthetic N       show N synthetic rows instead of an index (for measuring)
@@ -58,7 +59,10 @@ usage: fx-ui-macos [--root PATH] [--synthetic N] [--page-cost-ms MS] [--autoscro
                       start hidden as Escape hides the window, or showing the
                       search --query TEXT, then run until quit or SIGTERM (not
                       with --autoscroll, --launch-probe or a probe)
-  --query TEXT        the search --window search shows";
+  --query TEXT        the search --window search shows
+  --update-feed URL   read updates from this http(s) feed instead of the
+                      bundle's (the update round-trip test); a shipped app
+                      has no such option";
 
 /// The root indexed when `--root` is not given.
 pub const DEFAULT_ROOT: &str = "/";
@@ -126,6 +130,11 @@ pub struct AppArgs {
     /// The window the resident app starts with (`--window`, `--query`).
     #[cfg(feature = "measure")]
     pub window: Option<WindowStart>,
+    /// Read updates from this feed instead of the bundle's `SUFeedURL`
+    /// (`--update-feed`), for the update round-trip test. A shipped app
+    /// has no such option, so it can't be pointed elsewhere.
+    #[cfg(feature = "measure")]
+    pub update_feed: Option<String>,
 }
 
 impl Default for AppArgs {
@@ -150,6 +159,8 @@ impl Default for AppArgs {
             data_dir: None,
             #[cfg(feature = "measure")]
             window: None,
+            #[cfg(feature = "measure")]
+            update_feed: None,
         }
     }
 }
@@ -194,6 +205,19 @@ impl AppArgs {
     /// `measure` feature.
     #[cfg(not(feature = "measure"))]
     pub fn data_dir(&self) -> Option<&Path> {
+        None
+    }
+
+    /// The feed `--update-feed` gave.
+    #[cfg(feature = "measure")]
+    pub fn update_feed(&self) -> Option<&str> {
+        self.update_feed.as_deref()
+    }
+
+    /// The feed `--update-feed` gave: never, in a build without the
+    /// `measure` feature.
+    #[cfg(not(feature = "measure"))]
+    pub fn update_feed(&self) -> Option<&str> {
         None
     }
 
@@ -294,6 +318,16 @@ impl AppArgs {
                         )));
                     }
                     window = Some(value);
+                }
+                #[cfg(feature = "measure")]
+                "--update-feed" => {
+                    let value = it.next().unwrap_or_default();
+                    if !(value.starts_with("http://") || value.starts_with("https://")) {
+                        return Err(AppArgsError::new(format!(
+                            "--update-feed needs an http:// or https:// URL, got {value:?}"
+                        )));
+                    }
+                    out.update_feed = Some(value);
                 }
                 #[cfg(feature = "measure")]
                 "--query" => {

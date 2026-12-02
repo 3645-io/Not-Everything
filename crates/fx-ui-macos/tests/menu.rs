@@ -43,6 +43,7 @@ fn state(access: AccessState, launch_at_login: bool) -> MenuState {
         hotkey: HotkeySpec::default(),
         launch_at_login,
         access,
+        updates: false,
     }
 }
 
@@ -81,6 +82,31 @@ fn layout_without_full_disk_access() {
         assert_eq!(entry(&items[6]).action, MenuAction::GrantFullDiskAccess);
         assert!(is_separator(&items[7]));
         assert_eq!(entry(&items[8]).action, MenuAction::Quit);
+    }
+}
+
+#[test]
+fn check_for_updates_follows_settings_when_the_app_has_an_updater() {
+    let items = build_menu(&MenuState {
+        updates: true,
+        ..state(AccessState::Granted, false)
+    });
+    assert_eq!(items.len(), 9);
+    assert_eq!(entry(&items[3]).action, MenuAction::ShowSettings);
+    assert_eq!(entry(&items[4]).action, MenuAction::CheckForUpdates);
+    assert_eq!(entry(&items[4]).title, "Check for Updates\u{2026}");
+    assert!(!entry(&items[4]).checked);
+    assert_eq!(entry(&items[4]).hotkey, None);
+    assert!(is_separator(&items[5]));
+}
+
+#[test]
+fn no_updater_no_check_for_updates_item() {
+    for access in ALL_ACCESS {
+        for launch in [false, true] {
+            let items = build_menu(&state(access, launch));
+            assert!(!actions(&items).contains(&MenuAction::CheckForUpdates));
+        }
     }
 }
 
@@ -161,6 +187,7 @@ fn show_item_shows_the_summon_hotkey() {
             hotkey,
             launch_at_login: false,
             access: AccessState::Granted,
+            updates: false,
         });
         assert_eq!(entry(&items[2]).hotkey, Some(hotkey));
     }

@@ -3,7 +3,9 @@
 //!
 //! Items, in order: the app's name and version or label, greyed out
 //! ("Not-Everything 0.2.0", "Not-Everything Preview 0.2.0-RC-1"), a
-//! separator, Show Search Window (showing the summon hotkey), Settings…, a
+//! separator, Show Search Window (showing the summon hotkey), Settings…,
+//! Check for Updates… (only when the app has an updater: a build without
+//! Sparkle has no such item), a
 //! separator, Launch at Login (checked when enabled), Grant Full
 //! Disk Access… (only while access is not granted), a separator, Quit.
 //!
@@ -25,6 +27,8 @@ pub enum MenuAction {
     ShowSearchWindow,
     /// Show the Settings window.
     ShowSettings,
+    /// Check for an update now; Sparkle's standard window shows the result.
+    CheckForUpdates,
     /// Turn launching at login on or off.
     ToggleLaunchAtLogin,
     /// Open the Full Disk Access page in System Settings.
@@ -35,9 +39,10 @@ pub enum MenuAction {
 
 impl MenuAction {
     /// Every menu action.
-    pub const ALL: FixedList<MenuAction, 5> = FixedList([
+    pub const ALL: FixedList<MenuAction, 6> = FixedList([
         MenuAction::ShowSearchWindow,
         MenuAction::ShowSettings,
+        MenuAction::CheckForUpdates,
         MenuAction::ToggleLaunchAtLogin,
         MenuAction::GrantFullDiskAccess,
         MenuAction::Quit,
@@ -48,6 +53,7 @@ impl MenuAction {
         match self {
             MenuAction::ShowSearchWindow => "Show Search Window",
             MenuAction::ShowSettings => "Settings\u{2026}",
+            MenuAction::CheckForUpdates => "Check for Updates\u{2026}",
             MenuAction::ToggleLaunchAtLogin => "Launch at Login",
             MenuAction::GrantFullDiskAccess => "Grant Full Disk Access\u{2026}",
             MenuAction::Quit => "Quit",
@@ -67,6 +73,9 @@ pub struct MenuState {
     pub launch_at_login: bool,
     /// The current Full Disk Access state.
     pub access: AccessState,
+    /// Whether the app has an updater (Sparkle loaded): Check for
+    /// Updates… is left out of the menu without one.
+    pub updates: bool,
 }
 
 /// One actionable menu item.
@@ -114,6 +123,9 @@ pub fn build_menu(state: &MenuState) -> Vec<MenuItem> {
         ..MenuEntry::new(MenuAction::ShowSearchWindow)
     }));
     items.push(MenuItem::Action(MenuEntry::new(MenuAction::ShowSettings)));
+    if state.updates {
+        items.push(MenuItem::Action(MenuEntry::new(MenuAction::CheckForUpdates)));
+    }
     items.push(MenuItem::Separator);
     items.push(MenuItem::Action(MenuEntry {
         checked: state.launch_at_login,
