@@ -247,10 +247,14 @@ fn try_start(mtm: MainThreadMarker, config: &UpdaterConfig) -> Option<Updater> {
     // SAFETY: loading the framework the bundle ships runs its initializers,
     // as linking it would have; it is signed with the app's team and the
     // hardened runtime's library validation checks that.
-    if !unsafe { framework.load() } {
+    if let Err(e) = unsafe { framework.loadAndReturnError() } {
+        eprintln!("the updater did not load: {}", e.localizedDescription());
         return None;
     }
-    let class = AnyClass::get(c"SPUStandardUpdaterController")?;
+    let Some(class) = AnyClass::get(c"SPUStandardUpdaterController") else {
+        eprintln!("the updater did not load: Sparkle has no SPUStandardUpdaterController");
+        return None;
+    };
 
     let delegate = UpdaterDelegate::new(mtm, config.feed_override.as_deref());
     let no_driver_delegate: Option<&AnyObject> = None;
