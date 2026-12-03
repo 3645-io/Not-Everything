@@ -138,6 +138,8 @@ pub fn launch(args: AppArgs, process_start: Instant) -> Result<(), AppError> {
             debug_assert_eq!(launch_output.limited_mode, scope == StoreScope::Limited);
             // The folder rules the settings hold (run 2.29).
             let rules = super::hooks_rules::rules_at_open(Some(&settings));
+            // The network folders the settings hold (runs 6.1 and 6.2).
+            super::hooks_network::settings_at_open(&settings);
             let engine = open_engine(&root, scan, excluded, rules, scope, data_folder.as_deref())
                 .map_err(|e| AppError::Engine(root.clone(), e))?;
             let title = window_title(BuildInfo::CURRENT, Showing::Root(&root), measuring);
