@@ -256,6 +256,8 @@ struct Ui {
     step: Cell<usize>,
     timer: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
     popover: RefCell<Option<Retained<objc2_app_kit::NSPopover>>>,
+    /// Whether the user closed the window (it is hidden, not just behind).
+    closed: Cell<bool>,
     top_bar: Retained<SurfaceView>,
     title: Retained<TextView>,
     scroll: Retained<NSScrollView>,
@@ -604,6 +606,7 @@ impl SettingsUi {
             step: Cell::new(0),
             timer: RefCell::new(None),
             popover: RefCell::new(None),
+            closed: Cell::new(false),
             top_bar,
             title,
             scroll,
@@ -1623,6 +1626,8 @@ impl WinController {
         let tz = crate::appkit::time_zone::SystemTimeZone::new();
         let off = i64::from(crate::formats::LocalOffset::offset_at(&tz, now));
         let mut syntax = false;
+        let publish = demo.as_deref().is_some_and(|n| n.ends_with("-publish"));
+        let demo = demo.map(|n| n.trim_end_matches("-publish").to_owned());
         if let Some(name) = demo {
             let base = self.settings_now().unwrap_or_default();
             match crate::settings_demo::demo(&name, &base, now, off) {
@@ -1668,6 +1673,21 @@ impl WinController {
         ui.0.window.makeFirstResponder(None);
         ui.0.exclude.field.set_focused(false);
         ui.0.network.time.set_focused(false);
+        // A background thread publishes live state after a moment, as a
+        // feature's hook does: the page must follow.
+        if publish {
+            let live = crate::appkit::settings_hooks::live_snapshot();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let publisher = crate::appkit::settings_hooks::LivePublisher;
+                let mut map = live.network.clone();
+                for v in map.values_mut() {
+                    v.state = crate::settings_pages::NetworkState::Connected;
+                }
+                publisher.network(map);
+                publisher.rules(None);
+            });
+        }
         eprintln!("settings-window-number {}", ui.0.window.windowNumber());
         if syntax {
             // The popover's content in a borderless window of its own: a
@@ -1736,7 +1756,10 @@ impl WinController {
         let Some(Some(ui)) = self.with_resident(|r| r.settings_ui.clone()) else {
             return;
         };
-        if !ui.is_visible() {
+        // A closed window is brought up to date when shown; one that is only
+        // hidden (the app was hidden, the window is behind) follows the live
+        // state too, so it is right when it comes back.
+        if ui.0.closed.get() {
             return;
         }
         self.sync_login_status();
@@ -1811,6 +1834,7 @@ impl WinController {
                 (ui, true)
             }
         };
+        ui.0.closed.set(false);
         self.sync_login_status();
         if let Some(state) = self.settings_state() {
             ui.update(&state);
@@ -1827,6 +1851,7 @@ impl WinController {
     /// The Settings window closed: release the icons it decoded.
     pub(super) fn settings_closed(&self) {
         if let Some(Some(ui)) = self.with_resident(|r| r.settings_ui.clone()) {
+            ui.0.closed.set(true);
             ui.release_icons();
             ui.0.stop_timer();
         }
