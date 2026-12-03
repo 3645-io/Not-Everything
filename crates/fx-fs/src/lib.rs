@@ -44,5 +44,5 @@ pub use exclude::{
 };
 pub use pattern::{MAX_PATTERN_LEN, PatternError, PatternInfo, PatternScope, parse_pattern};
 pub use reconcile::{PathReconcile, SubtreeDiff, diff_subtree, reconcile_path};
-pub use rules::FolderRules;
+pub use rules::{FolderRules, RulesDiff};
 pub use traits::{AccessState, ChangeSource, PathStat, PermissionProbe, Result, VolumeEnumerator};

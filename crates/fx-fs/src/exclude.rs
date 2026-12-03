@@ -522,6 +522,28 @@ impl Exclusions {
         false
     }
 
+    /// Whether a folder-rule pattern ([`ExclusionConfig::patterns`])
+    /// matches the entry `name`, a folder when `is_dir`. `path` gives the
+    /// entry's full path; it is called at most once, and only when a
+    /// pattern with a `/` could match `name`. Folder rules and the other
+    /// settings are not checked.
+    ///
+    /// For a writer that checks every name of an index against patterns
+    /// just added (run 2.29) without building every entry's path.
+    pub fn pattern_matches(
+        &self,
+        name: &str,
+        is_dir: bool,
+        path: &mut dyn FnMut() -> PathBuf,
+    ) -> bool {
+        match &self.patterns {
+            Some(patterns) => patterns.matches_lazy(name, is_dir, &mut || {
+                Cow::Owned(path().to_string_lossy().into_owned())
+            }),
+            None => false,
+        }
+    }
+
     /// Where `path` stands with the excluded and added-back folders alone:
     /// the deepest folder rule holding it wins, an exclusion winning a tie.
     /// See [`FolderState`].

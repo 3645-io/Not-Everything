@@ -472,3 +472,61 @@ fn the_default_rules_walk_filters_and_reports_what_patterns_pruned() {
         ]
     );
 }
+
+// --------------------------------------------------- what a change of rules does
+
+#[test]
+fn the_difference_of_two_rule_sets_ignores_case_and_trailing_slashes() {
+    let old = rules(
+        &["/Users/me/Library", "/Users/me/tmp"],
+        &["/Users/me/Library/Mail"],
+        &["node_modules", ".git", "*.pyc"],
+    );
+    let new = rules(
+        &["/users/me/library/", "/Users/me/Movies"],
+        &["/Users/me/Library/Mail", "/Users/me/Library/Keep"],
+        &["node_modules", "  .GIT ", "build/"],
+    );
+    let d = old.diff(&new);
+    assert_eq!(d.left_out_added, [PathBuf::from("/Users/me/Movies")]);
+    assert_eq!(d.left_out_removed, [PathBuf::from("/Users/me/tmp")]);
+    assert_eq!(
+        d.added_back_added,
+        [PathBuf::from("/Users/me/Library/Keep")]
+    );
+    assert!(d.added_back_removed.is_empty());
+    assert_eq!(d.patterns_added, ["build/"]);
+    assert_eq!(d.patterns_removed, ["*.pyc"]);
+    assert!(!d.is_empty());
+    assert!(old.diff(&old).is_empty());
+}
+
+#[test]
+fn a_pattern_check_builds_the_path_only_when_a_path_pattern_could_match() {
+    let ex = compile(&rules(
+        &[],
+        &[],
+        &["node_modules", "*.pyc", "Library/Caches/"],
+    ));
+    // Name patterns need no path.
+    assert!(ex.pattern_matches("node_modules", true, &mut || unreachable!()));
+    assert!(ex.pattern_matches("a.PYC", false, &mut || unreachable!()));
+    // Neither does a name no pattern's last part can match.
+    assert!(!ex.pattern_matches("notes.txt", false, &mut || unreachable!()));
+    // A path pattern whose last name matches asks for the path.
+    let mut asked = 0;
+    assert!(ex.pattern_matches("Caches", true, &mut || {
+        asked += 1;
+        PathBuf::from("/Users/me/Library/Caches")
+    }));
+    assert!(!ex.pattern_matches("Caches", true, &mut || {
+        asked += 1;
+        PathBuf::from("/Users/me/Caches")
+    }));
+    assert_eq!(asked, 2);
+    // Folder-only: a file named Caches is not asked about.
+    assert!(!ex.pattern_matches("Caches", false, &mut || unreachable!()));
+    // Folder rules are not patterns.
+    let folders = compile(&rules(&["/Users/me/Library"], &[], &[]));
+    assert!(!folders.pattern_matches("Library", true, &mut || unreachable!()));
+}

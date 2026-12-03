@@ -36,6 +36,51 @@ pub struct FolderRules {
     pub patterns: Vec<String>,
 }
 
+/// What changes from one set of [`FolderRules`] to another
+/// ([`FolderRules::diff`]): the items of each list that only one of them
+/// has, compared as [`FolderRules::same_as`] compares them (case and
+/// trailing slashes ignored), each as the set that has it writes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulesDiff {
+    /// Folders the new rules leave out and the old did not.
+    pub left_out_added: Vec<PathBuf>,
+    /// Folders the old rules left out and the new do not.
+    pub left_out_removed: Vec<PathBuf>,
+    /// Folders the new rules add back and the old did not.
+    pub added_back_added: Vec<PathBuf>,
+    /// Folders the old rules added back and the new do not.
+    pub added_back_removed: Vec<PathBuf>,
+    /// Patterns the new rules have and the old did not.
+    pub patterns_added: Vec<String>,
+    /// Patterns the old rules had and the new do not.
+    pub patterns_removed: Vec<String>,
+}
+
+impl RulesDiff {
+    /// Whether the two sets are the same.
+    pub fn is_empty(&self) -> bool {
+        self.left_out_added.is_empty()
+            && self.left_out_removed.is_empty()
+            && self.added_back_added.is_empty()
+            && self.added_back_removed.is_empty()
+            && self.patterns_added.is_empty()
+            && self.patterns_removed.is_empty()
+    }
+}
+
+/// The items of `a` whose normal form `b` lacks, first of each kept.
+fn only_in<T: Clone>(a: &[T], b: &[T], normal: impl Fn(&T) -> String) -> Vec<T> {
+    let theirs: BTreeSet<String> = b.iter().map(&normal).collect();
+    let mut seen = BTreeSet::new();
+    a.iter()
+        .filter(|x| {
+            let n = normal(x);
+            !theirs.contains(&n) && seen.insert(n)
+        })
+        .cloned()
+        .collect()
+}
+
 /// The first bytes of [`FolderRules::encode`]'s output: a name and a
 /// version.
 const MAGIC: &[u8; 4] = b"FXR1";
@@ -72,6 +117,26 @@ impl FolderRules {
     /// case and order.
     pub fn same_as(&self, other: &FolderRules) -> bool {
         self.normal() == other.normal()
+    }
+
+    /// What changes from these rules to `new` (see [`RulesDiff`]).
+    pub fn diff(&self, new: &FolderRules) -> RulesDiff {
+        let path = |p: &PathBuf| normal_path(p);
+        let pattern = |p: &String| normal_pattern(p);
+        RulesDiff {
+            left_out_added: only_in(&new.left_out, &self.left_out, path),
+            left_out_removed: only_in(&self.left_out, &new.left_out, path),
+            added_back_added: only_in(&new.added_back, &self.added_back, path),
+            added_back_removed: only_in(&self.added_back, &new.added_back, path),
+            patterns_added: only_in(&new.patterns, &self.patterns, pattern)
+                .into_iter()
+                .map(|p| p.trim().to_string())
+                .collect(),
+            patterns_removed: only_in(&self.patterns, &new.patterns, pattern)
+                .into_iter()
+                .map(|p| p.trim().to_string())
+                .collect(),
+        }
     }
 
     /// The comparable form [`same_as`](Self::same_as) uses.

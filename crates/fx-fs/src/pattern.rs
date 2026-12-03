@@ -496,12 +496,25 @@ impl PatternSet {
     /// path, `name` included). `path` is only read when a path pattern's
     /// last name matches `name`.
     pub(crate) fn matches(&self, path: &str, name: &str, is_dir: bool) -> bool {
+        self.matches_lazy(name, is_dir, &mut || std::borrow::Cow::Borrowed(path))
+    }
+
+    /// [`matches`](Self::matches) with the full path given by `path`,
+    /// called at most once and only when a path pattern's last name
+    /// matches `name`.
+    pub(crate) fn matches_lazy<'p>(
+        &self,
+        name: &str,
+        is_dir: bool,
+        path: &mut dyn FnMut() -> std::borrow::Cow<'p, str>,
+    ) -> bool {
         if self.matches_name(name, is_dir) {
             return true;
         }
         if self.paths.is_empty() {
             return false;
         }
+        let mut full: Option<std::borrow::Cow<'p, str>> = None;
         let mut folded: Option<String> = None;
         for p in &self.paths {
             if p.folders_only && !is_dir {
@@ -515,7 +528,7 @@ impl PatternSet {
                     **lit == **f
                 }
             };
-            if last && p.full.is_match(path) {
+            if last && p.full.is_match(full.get_or_insert_with(&mut *path)) {
                 return true;
             }
         }
