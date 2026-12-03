@@ -17,6 +17,10 @@
 //!
 //! Nothing here waits on a share: the walk thread does, and it gives up on
 //! a read after the walker's limit, ending the walk as not answering.
+//!
+//! With a store path, the folders (their volumes and last scans) are saved
+//! beside the store after every change and restored from there at the next
+//! start (`crate::network_file`).
 
 use std::collections::HashMap;
 use std::io;
@@ -38,7 +42,7 @@ use crate::network_jobs::{
 };
 use crate::schedule::{Clock, MAX_WAIT, Schedule, SystemClock, UnixTime};
 use crate::writer::{NetworkCommand, RulesBack, RulesBackQueue, chain_entry, folder_key};
-use crate::{Engine, Shared, qos};
+use crate::{Engine, Shared, network_file, qos};
 
 /// How often the mount table is read while there are network folders.
 pub const DEFAULT_MOUNT_POLL: Duration = Duration::from_secs(2);
@@ -51,7 +55,7 @@ const PROGRESS_POLL: Duration = Duration::from_millis(250);
 pub struct NetworkSetup {
     reader: Arc<dyn DirReader>,
     mounts: Arc<dyn ShareMounts>,
-    saved: Vec<SavedFolder>,
+    saved: Option<Vec<SavedFolder>>,
     clock: Arc<dyn Clock>,
     walk: WalkOptions,
     mount_poll: Duration,
@@ -60,23 +64,25 @@ pub struct NetworkSetup {
 impl NetworkSetup {
     /// Folders are listed with `reader` (on macOS,
     /// `fx_fs_macos::network::BulkReader`) and shares found in `mounts`
-    /// (`fx_fs_macos::network::MacShareMounts`); no folder yet, the system
-    /// clock, the walker's defaults and [`DEFAULT_MOUNT_POLL`].
+    /// (`fx_fs_macos::network::MacShareMounts`); the folders saved beside
+    /// the store (none without a store path), the system clock, the
+    /// walker's defaults and [`DEFAULT_MOUNT_POLL`].
     pub fn new(reader: Arc<dyn DirReader>, mounts: Arc<dyn ShareMounts>) -> NetworkSetup {
         NetworkSetup {
             reader,
             mounts,
-            saved: Vec::new(),
+            saved: None,
             clock: Arc::new(SystemClock),
             walk: WalkOptions::default(),
             mount_poll: DEFAULT_MOUNT_POLL,
         }
     }
 
-    /// The folders the settings saved ([`Engine::saved_network_folders`]).
+    /// These folders ([`Engine::saved_network_folders`]) instead of the
+    /// ones saved beside the store.
     #[must_use]
     pub fn with_saved(mut self, saved: Vec<SavedFolder>) -> NetworkSetup {
-        self.saved = saved;
+        self.saved = Some(saved);
         self
     }
 
@@ -105,7 +111,7 @@ impl NetworkSetup {
 impl std::fmt::Debug for NetworkSetup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NetworkSetup")
-            .field("saved", &self.saved.len())
+            .field("saved", &self.saved.as_ref().map(Vec::len))
             .field("walk", &self.walk)
             .field("mount_poll", &self.mount_poll)
             .finish_non_exhaustive()
@@ -160,14 +166,21 @@ pub(crate) struct NetworkSlot {
     root: PathBuf,
     /// The writer's changes of folder rules.
     rules_back: RulesBackQueue,
+    /// Where the folders are saved: beside the store, if any.
+    saved_path: Option<PathBuf>,
     running: Option<Running>,
 }
 
 impl NetworkSlot {
-    pub(crate) fn new(root: &Path, rules_back: RulesBackQueue) -> NetworkSlot {
+    pub(crate) fn new(
+        root: &Path,
+        rules_back: RulesBackQueue,
+        store: Option<&Path>,
+    ) -> NetworkSlot {
         NetworkSlot {
             root: root.to_path_buf(),
             rules_back,
+            saved_path: store.map(network_file::path_beside),
             running: None,
         }
     }
@@ -253,10 +266,18 @@ impl Engine {
         if slot.running.is_some() {
             return Err(NetworkError::AlreadyStarted);
         }
-        let mut folders = NetworkFolders::restore(setup.saved.clone());
+        let saved = match setup.saved {
+            Some(saved) => saved,
+            None => slot
+                .saved_path
+                .as_deref()
+                .map(network_file::load)
+                .unwrap_or_default(),
+        };
+        let mut folders = NetworkFolders::restore(saved.clone());
         // Entries the index lacks (a lost store): scanned again.
         let snap = self.snapshot();
-        for saved in &setup.saved {
+        for saved in &saved {
             let top = folder_key(saved.volume, 0);
             if saved.last_scan.is_some() && snap.index().lookup(top).is_none() {
                 folders.rescan_now(saved.id);
@@ -279,6 +300,8 @@ impl Engine {
             writer: self.writer.as_ref().map(|h| h.thread().clone()),
             root: slot.root.clone(),
             rules_back: Arc::clone(&slot.rules_back),
+            saved_path: slot.saved_path.clone(),
+            last_saved: saved,
             reader: setup.reader,
             walk_options: setup.walk,
             mount_poll: setup.mount_poll,
@@ -480,6 +503,9 @@ struct Worker {
     writer: Option<Thread>,
     root: PathBuf,
     rules_back: RulesBackQueue,
+    /// Where the folders are saved, and what was saved there last.
+    saved_path: Option<PathBuf>,
+    last_saved: Vec<SavedFolder>,
     reader: Arc<dyn DirReader>,
     walk_options: WalkOptions,
     mount_poll: Duration,
@@ -497,6 +523,7 @@ impl Worker {
         loop {
             if self.net.stop.load(Ordering::SeqCst) {
                 self.stop_walk();
+                self.save_folders();
                 return;
             }
             let mut actions = std::mem::take(
@@ -516,6 +543,7 @@ impl Worker {
             }
             self.send_shown();
             self.tell_subscribers();
+            self.save_folders();
             self.net.sleep(self.wait(clock.as_ref()));
         }
     }
@@ -771,6 +799,19 @@ impl Worker {
         if self.shown.as_ref() != Some(&shown) {
             self.shown = Some(shown.clone());
             self.push(NetworkCommand::Shown(shown));
+        }
+    }
+
+    /// Saves the folders beside the store when they changed (added,
+    /// removed, rescheduled, scanned); tried again at the next turn if the
+    /// save fails.
+    fn save_folders(&mut self) {
+        let Some(path) = &self.saved_path else {
+            return;
+        };
+        let saved = self.net.folders().saved();
+        if saved != self.last_saved && network_file::save(path, &saved).is_ok() {
+            self.last_saved = saved;
         }
     }
 

@@ -684,3 +684,69 @@ fn restored_folders_are_hidden_until_their_share_is_mounted() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(first.share.reads(), reads, "not due: no walk");
 }
+
+#[test]
+fn folders_are_saved_beside_the_store_and_restored_from_there() {
+    let dir = std::env::temp_dir().join(format!("fx-network-store-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let store = dir.join("root.store");
+    let saved_file = dir.join("root.store.network");
+    let tree = disk();
+    let share = FakeShare::new();
+    let mounts = FakeMounts::new(true);
+    let clock = Arc::new(FakeClock::new(START, 0));
+    // Opened from the store, as the app opens it.
+    let open = |source: &FakeSource| {
+        Engine::open(
+            config()
+                .with_volumes_folder(VOLUMES)
+                .with_store_path(&store),
+            source.clone(),
+            tree.clone(),
+            tree.clone(),
+        )
+        .expect("engine opens")
+    };
+
+    let source = FakeSource::new(StartOutcome::Resumed);
+    let engine = open(&source);
+    engine
+        .start_network_folders(setup(&share, &mounts, &clock, Duration::from_secs(10)))
+        .expect("started");
+    let id = engine.add_network_folder(Path::new(MOUNT)).expect("added");
+    engine.set_network_schedule(id, Schedule::every(6));
+    wait_until("scanned", || {
+        engine
+            .network_folders()
+            .first()
+            .is_some_and(|v| v.last_scan.is_some() && v.state == FolderState::Ready)
+    });
+    let before = engine.saved_network_folders();
+    wait_until("saved beside the store", || {
+        std::fs::read(&saved_file).is_ok_and(|b| {
+            String::from_utf8_lossy(&b).contains("every:6") && b.ends_with(b"\t12\n")
+        })
+    });
+    engine.shutdown();
+
+    // The next launch: the same folder, volume, schedule and last scan,
+    // shown from the store with no walk.
+    let reads = share.reads();
+    let source = FakeSource::new(StartOutcome::Resumed);
+    let engine = open(&source);
+    engine
+        .start_network_folders(setup(&share, &mounts, &clock, Duration::from_secs(10)))
+        .expect("started");
+    assert_eq!(engine.saved_network_folders(), before);
+    wait_until("shown", || found(&engine, "episode").len() == 3);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(share.reads(), reads, "not due: no walk");
+
+    // Removed: the file says so.
+    assert!(engine.remove_network_folder(id));
+    wait_until("saved without it", || {
+        std::fs::read(&saved_file).is_ok_and(|b| b.iter().filter(|&&c| c == b'\n').count() == 1)
+    });
+    engine.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}

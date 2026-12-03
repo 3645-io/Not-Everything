@@ -130,6 +130,7 @@ mod config;
 mod health;
 mod memory;
 mod network;
+mod network_file;
 pub mod network_jobs;
 mod paths;
 mod priority;
@@ -453,7 +454,11 @@ impl Engine {
             drop_cache: AtomicBool::new(false),
             query_generation: fx_query::Generation::new(),
             utc_offset: config.utc_offset(),
-            network: Mutex::new(network::NetworkSlot::new(config.root(), rules_back)),
+            network: Mutex::new(network::NetworkSlot::new(
+                config.root(),
+                rules_back,
+                config.store_path(),
+            )),
         };
         if engine.shared.checkpoints.enabled() {
             let shared = Arc::clone(&engine.shared);
