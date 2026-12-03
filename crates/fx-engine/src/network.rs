@@ -353,7 +353,14 @@ impl Engine {
             path: rel,
             schedule: Schedule::DEFAULT,
         };
-        let id = net.folders().add(spec)?;
+        let (id, actions) = {
+            let mut folders = net.folders();
+            let id = folders.add(spec)?;
+            // The network thread may have seen the share mounted before it
+            // had a folder: it is mounted now, as just read.
+            (id, folders.share_mounted(&share.key, &share.mount_point))
+        };
+        net.run_later(actions);
         net.poke();
         Ok(id)
     }

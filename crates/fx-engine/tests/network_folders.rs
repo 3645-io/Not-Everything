@@ -356,6 +356,16 @@ fn add_media(r: &Rig) -> FolderId {
 }
 
 #[test]
+fn a_folder_added_on_a_share_mounted_before_is_walked_at_once() {
+    let r = rig();
+    // The network thread has read the mount table, with no folder on the
+    // share yet.
+    std::thread::sleep(Duration::from_millis(100));
+    let id = add_media(&r);
+    assert_eq!(scanned(&r.engine, id), 12);
+}
+
+#[test]
 fn a_folder_on_a_share_is_walked_into_the_index_and_searchable() {
     let r = rig();
     assert!(matches!(
