@@ -663,7 +663,11 @@ impl Worker {
         let mut folders = self.net.folders();
         match outcome.end {
             Ended::Finished => folders.scan_finished(job.id, job.started, now, outcome.entries),
-            Ended::NotAnswering => folders.scan_failed(job.id, ScanFailure::NotAnswering, now),
+            Ended::NotAnswering => {
+                // "Stopped answering after 1,204 items".
+                folders.scan_progress(job.id, outcome.entries);
+                folders.scan_failed(job.id, ScanFailure::NotAnswering, now)
+            }
             Ended::Gone => folders.scan_failed(job.id, ScanFailure::Gone, now),
             // Cancelled by the folders themselves (unmounted, removed).
             Ended::Stopped => Vec::new(),

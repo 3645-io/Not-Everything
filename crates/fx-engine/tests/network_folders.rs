@@ -502,6 +502,8 @@ fn a_share_that_stops_answering_is_hidden_and_keeps_its_entries() {
         matches!(state(&r.engine, id), FolderState::NotAnswering { .. })
     });
     wait_until("hidden", || found(&r.engine, "episode").is_empty());
+    // The root's listing came before the read that hung.
+    assert!(r.engine.network_folders()[0].stopped_after > 0);
     let snap = r.engine.snapshot();
     assert!(indexed(&snap).contains(&"Volumes/Media/Films/movie2.nfo".to_string()));
     drop(snap);

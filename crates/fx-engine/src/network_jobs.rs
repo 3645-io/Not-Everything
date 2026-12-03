@@ -156,6 +156,9 @@ pub struct FolderView {
     /// When its next scheduled rescan is due (`None` for a manual
     /// schedule; [`UnixTime::MIN`] for one never scanned).
     pub next_due: Option<UnixTime>,
+    /// How many entries its last walk listed before the share stopped
+    /// answering ("stopped answering after 1,204 items"); 0 if none did.
+    pub stopped_after: u64,
 }
 
 /// What the caller should do, in order.
@@ -235,6 +238,8 @@ struct Folder {
     times: ScanTimes,
     /// Entries listed by the walk in progress.
     listed: u64,
+    /// Entries the last walk listed before its share stopped answering.
+    stopped_after: u64,
 }
 
 /// One share's state.
@@ -285,6 +290,7 @@ impl NetworkFolders {
                 },
                 saved: s,
                 listed: 0,
+                stopped_after: 0,
             });
         }
         folders
@@ -325,6 +331,7 @@ impl NetworkFolders {
             },
             times: ScanTimes::default(),
             listed: 0,
+            stopped_after: 0,
         });
         Ok(id)
     }
@@ -598,6 +605,11 @@ impl NetworkFolders {
             return Vec::new();
         };
         f.times.last_failure = Some(now);
+        f.stopped_after = if failure == ScanFailure::NotAnswering {
+            f.listed
+        } else {
+            0
+        };
         f.listed = 0;
         let key = f.saved.spec.share.key.clone();
         if failure != ScanFailure::NotAnswering {
@@ -700,6 +712,7 @@ impl NetworkFolders {
                     last_scan: f.saved.last_scan,
                     state: self.state(f.saved.id).unwrap_or(FolderState::NotConnected),
                     next_due: spec.schedule.next_due(f.times.last_scan, clock),
+                    stopped_after: f.stopped_after,
                 }
             })
             .collect()
