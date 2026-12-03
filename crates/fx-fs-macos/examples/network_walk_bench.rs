@@ -6,6 +6,13 @@
 //!
 //! - `protocol`: the share's file system (`smbfs`, `nfs`, `afpfs`,
 //!   `webdav`), or `local` for a folder on a local disk;
+//! - `share_identity`: `parsed` when the mount's source names a share
+//!   (`volumes::ShareIdentity`), `none` otherwise; `share_round_trip`:
+//!   whether the folder found from the path (`NetworkFolder::locate`) leads
+//!   back to the same path (`NetworkFolder::path_in`);
+//! - `guard`: `refused` when the writer's path stat (`MacPathStat`) refuses
+//!   the folder and a path inside it without a system call, `allowed`
+//!   otherwise;
 //! - `end`: how the walk ended (`finished`, `not_answering`, `gone`);
 //! - `entries`, `dirs_listed`, `unread`: what it listed;
 //! - `seconds`, `cpu_user_ms`, `cpu_system_ms`: wall-clock time, and this
@@ -44,8 +51,10 @@ mod bench {
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
+    use fx_fs::PathStat;
     use fx_fs_macos::network::{BulkReader, WalkEnd, WalkOptions, WalkRoot, walk};
-    use fx_fs_macos::volumes::list_mounts;
+    use fx_fs_macos::path_stat::{MacPathStat, is_network_path_error};
+    use fx_fs_macos::volumes::{NetworkFolder, list_mounts};
     use fx_model::{FileKey, VolumeId};
 
     const USAGE: &str = "\
@@ -112,6 +121,7 @@ Prints key=value lines, numbers only.";
             }
         };
         println!("protocol={}", protocol(&args.path));
+        checks(&args.path);
         for run in 1..=args.runs {
             println!("run={run}");
             measure(&args);
@@ -129,6 +139,26 @@ Prints key=value lines, numbers only.";
             .max_by_key(|m| m.mount_point.components().count())
             .filter(|m| m.flags.network)
             .map_or_else(|| "local".to_string(), |m| m.fs_type.clone())
+    }
+
+    /// The share identity and the path-stat guard on the real mount. Pure
+    /// for the identity; the guard refuses before any system call, and a
+    /// guard that let a path through would only stat it.
+    fn checks(path: &Path) {
+        let mounts = list_mounts().unwrap_or_default();
+        let folder = NetworkFolder::locate(path, &mounts);
+        let identity = if folder.is_some() { "parsed" } else { "none" };
+        println!("share_identity={identity}");
+        let round_trip = folder
+            .as_ref()
+            .and_then(|f| f.path_in(&mounts))
+            .is_some_and(|p| p == path);
+        println!("share_round_trip={round_trip}");
+        let stat = MacPathStat::new();
+        let refused = [path.to_path_buf(), path.join("not-there")]
+            .iter()
+            .all(|p| stat.stat(p).is_err_and(|e| is_network_path_error(&e)));
+        println!("guard={}", if refused { "refused" } else { "allowed" });
     }
 
     fn measure(args: &Args) {
