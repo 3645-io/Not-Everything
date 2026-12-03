@@ -13,7 +13,7 @@
 //! - `Engine::rescan_path(&self, path)`: the writer re-reads one folder;
 //! - `Engine::rules_progress()` and `Engine::subscribe_rules()`:
 //!   `RulesProgress::{Applying, LeavingOut { items }, AddingBack { done,
-//!   total }, Done { removed, added }}`, `Applying` from the moment
+//!   total, items }, Done { removed, added }}`, `Applying` from the moment
 //!   `set_folder_rules` returns (or the engine launches with other rules
 //!   than the store's) until `Done` for the latest rules;
 //! - `EngineSnapshot::folder_rules()`: the rules the published index
@@ -369,10 +369,21 @@ fn removing_a_pattern_rescans_only_the_folders_it_pruned() {
         ]
     );
     let seen = until_done(&progress);
-    assert!(
-        seen.contains(&RulesProgress::AddingBack { done: 0, total: 2 }),
-        "{seen:?}"
-    );
+    // The items found so far, after each folder: `a`'s holds three.
+    for report in [
+        RulesProgress::AddingBack {
+            done: 0,
+            total: 2,
+            items: 0,
+        },
+        RulesProgress::AddingBack {
+            done: 1,
+            total: 2,
+            items: 3,
+        },
+    ] {
+        assert!(seen.contains(&report), "{seen:?}");
+    }
     assert_eq!(
         seen.last(),
         Some(&RulesProgress::Done {
@@ -500,7 +511,11 @@ fn a_change_of_rules_reports_applying_at_once_and_done_only_for_the_latest() {
     gate.wait_reached();
     assert_eq!(
         engine.rules_progress(),
-        RulesProgress::AddingBack { done: 0, total: 1 }
+        RulesProgress::AddingBack {
+            done: 0,
+            total: 1,
+            items: 0
+        }
     );
     let latest = rules(&[], &[], &["*.plist"]);
     engine
@@ -512,7 +527,11 @@ fn a_change_of_rules_reports_applying_at_once_and_done_only_for_the_latest() {
     // No `Done` for the rules the newer ones replaced.
     let seen = until_done(&progress);
     assert!(
-        seen.contains(&RulesProgress::AddingBack { done: 0, total: 1 }),
+        seen.contains(&RulesProgress::AddingBack {
+            done: 0,
+            total: 1,
+            items: 0
+        }),
         "{seen:?}"
     );
     assert_eq!(
@@ -565,7 +584,11 @@ fn a_launch_with_other_rules_reports_applying_until_they_are_applied() {
     gate.wait_reached();
     assert_eq!(
         engine.rules_progress(),
-        RulesProgress::AddingBack { done: 0, total: 1 }
+        RulesProgress::AddingBack {
+            done: 0,
+            total: 1,
+            items: 0
+        }
     );
     let progress = engine.subscribe_rules();
     gate.release();

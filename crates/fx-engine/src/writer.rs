@@ -618,6 +618,7 @@ where
             report(RulesProgress::AddingBack {
                 done,
                 total: back.len(),
+                items: self.index.live_count().saturating_sub(before),
             });
             self.add_back(path, *is_dir, &mut deferred);
         }
