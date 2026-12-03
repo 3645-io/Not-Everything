@@ -405,10 +405,16 @@ echo "appcast $out" >>"$FAKE_LOG"
         )
         .env("FAKE_LOG", self.dir.join("log.txt"))
         .env("FAKE_HOST", self.dir.join("host"))
-        .env("NE_UPDATES_RETRY_SLEEP", "0");
+        .env("NE_UPDATES_RETRY_SLEEP", "0")
+        // Never the owner's real keychain items.
+        .env(
+            "NE_UPDATES_KEYCHAIN_SERVICE",
+            "not-everything-r2-test-that-does-not-exist",
+        );
         if env {
             cmd.env("NE_UPDATES_BUCKET", "bucket")
-                .env("NE_UPDATES_ENDPOINT", "https://example.test");
+                .env("NE_UPDATES_ENDPOINT", "https://example.test")
+                .env("NE_UPDATES_PROFILE", "test");
         }
         cmd.output().unwrap()
     }
@@ -540,7 +546,8 @@ fn publishing_needs_the_owner_s_bucket_settings() {
     let rig = Rig::new("no-bucket");
     let out = rig.run("rc", "0.7.0-RC-1", true, false);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("NE_UPDATES_BUCKET"), "{}", text(&out));
+    assert!(text(&out).contains("not-everything-r2"), "{}", text(&out));
+    assert!(text(&out).contains("NE_UPDATES_ENDPOINT"), "{}", text(&out));
     assert!(!rig.log().contains("aws "), "{}", rig.log());
 }
 

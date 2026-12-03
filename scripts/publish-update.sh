@@ -33,11 +33,9 @@
 #
 # The bucket: a public R2 bucket served at https://updates.3645.io. The
 # upload is the one function below, upload_object, marked OWNER SETS UP:
-# it uses the AWS command-line tool against R2's S3 interface, with
-# NE_UPDATES_BUCKET, NE_UPDATES_ENDPOINT and the credentials profile
-# NE_UPDATES_PROFILE (default not-everything-updates) from the owner's
-# environment, never from the repository. Change only that function to use
-# another tool.
+# it uses the AWS command-line tool against R2's S3 interface, with the
+# bucket's endpoint and token from the owner's login keychain, never from
+# the repository. Change only that function to use another tool.
 #
 # --check-key checks, before a release spends half an hour on notarization,
 # that the signing key works and is the one whose public half
@@ -147,7 +145,7 @@ check_key() {
         fail "cannot sign with the update key (is it in the login keychain, or is NE_SPARKLE_KEY_FILE set?)"
     openssl_cmd=${NE_OPENSSL:-openssl}
     "$openssl_cmd" pkeyutl -help 2>&1 | grep -q rawin ||
-        fail "$openssl_cmd can't check Ed25519 signatures; install OpenSSL 3 or set NE_OPENSSL to it"
+        fail "$openssl_cmd can't check Ed25519 signatures; install OpenSSL 3 or later (Homebrew's openssl) or set NE_OPENSSL to it"
     printf '%s' "$sig" | base64 -d >"$nonce.sig" || fail "the signature is not base64"
     # An Ed25519 public key is the 12 bytes of its DER header and the 32 of the key.
     { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "$pub" | base64 -d; } >"$nonce.der"
@@ -203,26 +201,57 @@ shell_word() {
 #
 # upload_object FILE KEY CONTENT_TYPE CACHE_CONTROL puts FILE at KEY in the
 # bucket with those two headers; with --publish it runs, without it only
-# prints the command. This default uses the AWS command-line tool against
-# Cloudflare R2's S3 interface:
-#   NE_UPDATES_BUCKET    the bucket's name
-#   NE_UPDATES_ENDPOINT  https://<account id>.r2.cloudflarestorage.com
-#   NE_UPDATES_PROFILE   the credentials profile (default not-everything-updates),
-#                        a token limited to this bucket, kept out of the
-#                        repository and out of GitHub
-# The bucket and the token don't exist yet; replace this function's body to
-# use another tool.
+# prints the command. It uses the AWS command-line tool against Cloudflare
+# R2's S3 interface. The bucket's endpoint and a token limited to the bucket
+# come from the owner's login keychain, never from the repository or GitHub:
+# three generic passwords of the service not-everything-r2, with the
+# accounts
+#   endpoint           https://<account id>.r2.cloudflarestorage.com
+#   access-key-id      the token's access key ID
+#   secret-access-key  the token's secret access key
+# NE_UPDATES_ENDPOINT overrides the endpoint, NE_UPDATES_PROFILE names an AWS
+# credentials profile to use instead of the keychain's token, and
+# NE_UPDATES_BUCKET overrides the bucket's name. Replace this function's body
+# to use another tool.
 # ---------------------------------------------------------------------------
+UPDATES_BUCKET=${NE_UPDATES_BUCKET:-not-everything-updates}
+KEYCHAIN_SERVICE=${NE_UPDATES_KEYCHAIN_SERVICE:-not-everything-r2}
+
+# The keychain's generic password for the account $1, or nothing.
+keychain_item() {
+    security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$1" -w 2>/dev/null || true
+}
+
 upload_object() {
+    endpoint=${NE_UPDATES_ENDPOINT:-}
+    if [ "$PUBLISH" -eq 1 ] && [ -z "$endpoint" ]; then
+        endpoint=$(keychain_item endpoint)
+    fi
     set -- aws s3api put-object \
-        --endpoint-url "${NE_UPDATES_ENDPOINT:-https://ACCOUNT_ID.r2.cloudflarestorage.com}" \
-        --profile "${NE_UPDATES_PROFILE:-not-everything-updates}" \
-        --bucket "${NE_UPDATES_BUCKET:-BUCKET}" \
+        --endpoint-url "${endpoint:-https://ACCOUNT_ID.r2.cloudflarestorage.com}" \
+        --bucket "$UPDATES_BUCKET" \
         --key "$2" --body "$1" --content-type "$3" --cache-control "$4"
+    if [ -n "${NE_UPDATES_PROFILE:-}" ]; then
+        set -- "$@" --profile "$NE_UPDATES_PROFILE"
+    fi
     if [ "$PUBLISH" -eq 1 ]; then
-        [ -n "${NE_UPDATES_BUCKET:-}" ] && [ -n "${NE_UPDATES_ENDPOINT:-}" ] ||
-            fail "--publish needs NE_UPDATES_BUCKET and NE_UPDATES_ENDPOINT (and the credentials profile NE_UPDATES_PROFILE) from the owner's environment"
-        "$@" >/dev/null || fail "the upload of $2 failed"
+        [ -n "$endpoint" ] ||
+            fail "--publish needs the bucket's endpoint: the keychain item $KEYCHAIN_SERVICE (account endpoint), or NE_UPDATES_ENDPOINT"
+        # R2 takes the region "auto", and checksums only where S3 requires them.
+        if [ -n "${NE_UPDATES_PROFILE:-}" ]; then
+            AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+                AWS_RESPONSE_CHECKSUM_VALIDATION=when_required "$@" >/dev/null ||
+                fail "the upload of $2 failed"
+        else
+            key_id=$(keychain_item access-key-id)
+            secret=$(keychain_item secret-access-key)
+            [ -n "$key_id" ] && [ -n "$secret" ] ||
+                fail "--publish needs the bucket's token: the keychain items $KEYCHAIN_SERVICE (accounts access-key-id and secret-access-key), or a profile in NE_UPDATES_PROFILE"
+            AWS_ACCESS_KEY_ID=$key_id AWS_SECRET_ACCESS_KEY=$secret AWS_DEFAULT_REGION=auto \
+                AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+                AWS_RESPONSE_CHECKSUM_VALIDATION=when_required "$@" >/dev/null ||
+                fail "the upload of $2 failed"
+        fi
     else
         for word in "$@"; do
             printf ' %s' "$(shell_word "$word")"
