@@ -83,6 +83,23 @@
 //! Searches ([`Engine::search`], [`StoreReader::search`]) leave offline
 //! entries out until the interface has a marker for them.
 //!
+//! Folder rules (run 2.29, [`EngineConfig::with_folder_rules`],
+//! [`Engine::set_folder_rules`]): folders left out, folders added back
+//! inside them and name patterns left out everywhere ([`fx_fs::FolderRules`]).
+//! The walks never enter what they leave out and changes reported there
+//! are ignored. A change of rules is applied in place, never by a full
+//! re-index: newly left-out entries are taken out at once, with no walk,
+//! and only what the new rules bring back is scanned, using the list of
+//! what the patterns pruned that the walks keep. The store saves the rules
+//! its index follows, so a launch with other rules applies only the
+//! difference. [`Engine::rules_progress`] reports the work
+//! ([`RulesProgress`]).
+//!
+//! Commands (run 2.29): the handle queues work for the writer between two
+//! change batches, such as new rules or [`Engine::rescan_path`]; the queue
+//! is where other jobs that are not source changes plug in (see the
+//! `commands` module).
+//!
 //! Read-only access (for the command line): [`StoreReader::open`] loads a
 //! checkpoint without a change source, threads or any write to the store,
 //! and [`StoreReader::search`] answers queries over it with the same query
@@ -93,6 +110,7 @@
 //! bytes per live entry (the Phase 1 memory gate).
 
 mod checkpoint;
+mod commands;
 mod config;
 mod health;
 mod memory;
@@ -101,6 +119,7 @@ mod priority;
 pub mod qos;
 mod query;
 mod reader;
+mod rules;
 mod snapshot;
 mod writer;
 
@@ -111,7 +130,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use arc_swap::ArcSwap;
-use fx_fs::{ChangeSource, PathStat, VolumeEnumerator};
+use fx_fs::{ChangeSource, ExclusionError, FolderRules, PathStat, VolumeEnumerator};
 use fx_index::Index;
 use fx_model::{EntryId, StartOutcome};
 use fx_query::{CancelToken, Searcher};
@@ -128,12 +147,15 @@ pub use health::EngineHealth;
 pub use memory::MemoryReport;
 pub use query::{Page, Positions};
 pub use reader::{ReadError, ReadOptions, ReadPage, SearchError, StoreReader};
+pub use rules::RulesProgress;
 pub use snapshot::{ENGINE_SORT_KEYS, EngineSnapshot, Generation};
 
 use checkpoint::Checkpoints;
+use commands::{Command, CommandQueue};
 use health::HealthState;
 use priority::PriorityFolders;
-use writer::{Recovery, Writer};
+use rules::{ProgressState, RulesRecord};
+use writer::{Recovery, RulesState, Writer};
 
 /// State shared between the [`Engine`] handle and its threads.
 pub(crate) struct Shared {
@@ -145,6 +167,10 @@ pub(crate) struct Shared {
     foreground: AtomicBool,
     stop: AtomicBool,
     checkpoints: Checkpoints,
+    /// Work for the writer between change batches (run 2.29).
+    commands: CommandQueue,
+    /// Where a change of folder rules stands.
+    rules_progress: ProgressState,
 }
 
 impl Shared {
@@ -210,6 +236,7 @@ impl Engine {
                 Self::launch(
                     loaded.index,
                     loaded.orders,
+                    loaded.rules,
                     config,
                     force_rescan,
                     Some(0),
@@ -223,6 +250,7 @@ impl Engine {
                 Self::launch(
                     Index::new(),
                     None,
+                    Some(RulesRecord::default()),
                     config,
                     true,
                     None,
@@ -259,16 +287,28 @@ impl Engine {
         P: PathStat + Send + 'static,
         V: VolumeEnumerator + Send + 'static,
     {
-        Self::launch(index, None, config, false, None, source, stat, enumerator)
+        Self::launch(
+            index,
+            None,
+            Some(RulesRecord::default()),
+            config,
+            false,
+            None,
+            source,
+            stat,
+            enumerator,
+        )
     }
 
     /// Starts the source and spawns the threads. `orders` are reused when
-    /// given (already validated against `index`); `saved` is the generation
-    /// already held by the store, if any.
+    /// given (already validated against `index`); `applied` holds the
+    /// folder rules `index` follows (`None`: unknown, so it is rescanned);
+    /// `saved` is the generation already held by the store, if any.
     #[allow(clippy::too_many_arguments)]
     fn launch<C, P, V>(
         mut index: Index,
         orders: Option<Vec<Order>>,
+        applied: Option<RulesRecord>,
         config: EngineConfig,
         force_rescan: bool,
         saved: Option<u64>,
@@ -281,6 +321,13 @@ impl Engine {
         P: PathStat + Send + 'static,
         V: VolumeEnumerator + Send + 'static,
     {
+        // The rules are checked before anything starts.
+        let compiled = Arc::new(
+            config
+                .folder_rules()
+                .compile()
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?,
+        );
         let outcome = source.start(config.resume_from().as_ref())?;
         // The writer compacts between batches itself, so entry IDs stay
         // stable while a batch is recorded.
@@ -292,8 +339,16 @@ impl Engine {
         let (include, exclude) = config.priority_folders();
         let priority = PriorityFolders::new(config.root(), include, exclude);
         let group = priority.group(&index, &snap, &orders);
-        let full_rescan =
-            force_rescan || outcome != StartOutcome::Resumed || index.live_count() == 0;
+        let rules_known = applied.is_some();
+        let applied = applied.unwrap_or_default();
+        let full_rescan = force_rescan
+            || !rules_known
+            || outcome != StartOutcome::Resumed
+            || index.live_count() == 0;
+        // Other rules than the index follows: the difference is applied
+        // first thing, in place (a full rescan applies them anyway).
+        let rules_differ = !full_rescan && !applied.rules.same_as(config.folder_rules());
+        let record = Arc::new(applied);
         let shared = Arc::new(Shared {
             current: ArcSwap::from_pointee(EngineSnapshot {
                 index: snap,
@@ -303,6 +358,7 @@ impl Engine {
                 hide_offline: paths::has_offline(&index, config.root(), config.volumes_folder()),
                 priority: group.clone(),
                 orders_pending: false,
+                rules: Arc::clone(&record),
             }),
             subscribers: Mutex::new(Vec::new()),
             // Catching up with a startup rescan counts as recovering.
@@ -320,6 +376,8 @@ impl Engine {
                 config.checkpoint_max_delay(),
                 saved,
             ),
+            commands: CommandQueue::default(),
+            rules_progress: ProgressState::new(),
         });
         let writer = Writer {
             index,
@@ -344,6 +402,15 @@ impl Engine {
             volumes_folder: config.volumes_folder().map(std::path::Path::to_path_buf),
             next_offline: None,
             in_place_cost: None,
+            rules: RulesState {
+                rules: config.folder_rules().clone(),
+                compiled,
+                applied: record.rules.clone(),
+                pruned: record.pruned.clone(),
+                published: record,
+                record_stale: false,
+                diff_pending: rules_differ,
+            },
         };
         let handle = thread::Builder::new()
             .name("fx-engine-writer".into())
@@ -642,6 +709,61 @@ impl Engine {
         if let Some(handle) = self.checkpointer.take() {
             let _ = handle.join();
         }
+    }
+
+    /// Hands new folder rules to the engine (run 2.29): folders left out,
+    /// folders added back inside them and name patterns left out
+    /// everywhere (see [`FolderRules`]). Returns at once; the writer
+    /// applies them in place before it reads the next change batch, while
+    /// searches keep running on the published snapshot:
+    ///
+    /// - what the new rules leave out is taken out of the index at once,
+    ///   with no walk, and published within moments;
+    /// - only what they bring back is scanned: a folder no longer left out,
+    ///   a folder newly added back (reading only the folders on its path),
+    ///   and the entries a dropped pattern had kept out, as remembered by
+    ///   the walks;
+    /// - the store saves the new rules with the index at the next
+    ///   checkpoint, which is requested once they are applied.
+    ///
+    /// [`rules_progress`](Self::rules_progress) and
+    /// [`subscribe_rules`](Self::subscribe_rules) report the work, and
+    /// [`EngineSnapshot::folder_rules`] the rules the published index
+    /// follows. Rules given again before the writer took the previous ones
+    /// replace them.
+    ///
+    /// Errors: the rules don't compile ([`ExclusionError`], such as an
+    /// invalid pattern; [`fx_fs::parse_pattern`] checks one pattern as it
+    /// is typed). Nothing changes then.
+    pub fn set_folder_rules(&self, rules: FolderRules) -> Result<(), ExclusionError> {
+        let compiled = Arc::new(rules.compile()?);
+        self.shared
+            .commands
+            .push(Command::ApplyRules { rules, compiled });
+        self.wake();
+        Ok(())
+    }
+
+    /// Asks the writer to read the folder at `path` (absolute) again, as a
+    /// `RescanSubtree` change from the source would, and returns at once.
+    /// What it finds is published like any change; the folder rules apply.
+    /// For a folder the change source can't watch, such as a network
+    /// folder, or a folder the app knows changed.
+    pub fn rescan_path(&self, path: impl Into<std::path::PathBuf>) {
+        self.shared.commands.push(Command::RescanPath(path.into()));
+        self.wake();
+    }
+
+    /// Where the latest change of folder rules stands
+    /// ([`set_folder_rules`](Self::set_folder_rules)): `Done` once the
+    /// index follows the rules in effect.
+    pub fn rules_progress(&self) -> RulesProgress {
+        self.shared.rules_progress.get()
+    }
+
+    /// A channel that receives every [`RulesProgress`] report from now on.
+    pub fn subscribe_rules(&self) -> Receiver<RulesProgress> {
+        self.shared.rules_progress.subscribe()
     }
 
     /// The latest published snapshot. Lock-free: it doesn't wait for the

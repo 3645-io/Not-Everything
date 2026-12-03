@@ -135,7 +135,7 @@ struct Parsed {
 }
 
 /// Checks one pattern and says what it matches, for the Settings window's
-/// Add field. See the [module documentation](self) for the syntax.
+/// Add field. See [the pattern syntax](crate::pattern#syntax).
 ///
 /// # Errors
 ///

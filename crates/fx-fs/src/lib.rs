@@ -34,7 +34,7 @@
 #![warn(missing_docs)]
 
 mod exclude;
-mod pattern;
+pub mod pattern;
 mod reconcile;
 mod rules;
 mod traits;

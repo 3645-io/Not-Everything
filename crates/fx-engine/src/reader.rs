@@ -315,6 +315,7 @@ impl StoreReader {
                 // The command line keeps the plain sort.
                 priority: None,
                 orders_pending: false,
+                rules: Arc::default(),
             },
             mapped,
             utc_offset: None,

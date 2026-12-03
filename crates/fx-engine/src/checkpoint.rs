@@ -37,8 +37,11 @@ use arc_swap::ArcSwap;
 use fx_index::Index;
 use fx_model::{EntryId, ResumeCursor, VolumeId};
 use fx_sort::{Order, SortKey};
-use fx_store::{MappedIndex, SaveInput, StoreError, create_private_dir, write_checkpoint};
+use fx_store::{
+    MappedIndex, SaveInput, StoreError, create_private_dir, write_checkpoint_with_blobs,
+};
 
+use crate::rules::{BLOB_PRUNED, BLOB_RULES, RulesRecord};
 use crate::snapshot::{ENGINE_SORT_KEYS, EngineSnapshot, settled};
 
 /// Why a checkpoint was not written.
@@ -103,6 +106,9 @@ pub(crate) struct Loaded {
     pub(crate) orders: Option<Vec<Order>>,
     /// The cursor saved for the root's volume (or the only one saved).
     pub(crate) cursor: Option<ResumeCursor>,
+    /// The folder rules the saved index follows (run 2.29); `None` when
+    /// they can't be read, so a full rescan is due.
+    pub(crate) rules: Option<RulesRecord>,
 }
 
 /// Loads and fully verifies the store at `path`. `None` when it is
@@ -145,10 +151,12 @@ pub(crate) fn load(path: &Path) -> Option<Loaded> {
             .filter(|orders| Order::validate_all(orders, &*snap).is_ok());
         (orders, cursor)
     };
+    let rules = RulesRecord::from_blobs(mapped.blob(BLOB_RULES), mapped.blob(BLOB_PRUNED));
     Some(Loaded {
         index,
         orders,
         cursor,
+        rules,
     })
 }
 
@@ -268,7 +276,10 @@ fn write(snap: &EngineSnapshot, path: &Path, clean: bool) -> Result<(), StoreErr
         .iter()
         .filter_map(|o| order_code(o.key).map(|c| (c, o.ids.as_slice())))
         .collect();
-    write_checkpoint(
+    // The folder rules the index follows (run 2.29); none without rules.
+    let blobs = snap.rules.blobs();
+    let blobs: Vec<(u8, &[u8])> = blobs.iter().map(|(k, b)| (*k, b.as_slice())).collect();
+    write_checkpoint_with_blobs(
         path,
         &SaveInput {
             parts: &parts,
@@ -276,6 +287,7 @@ fn write(snap: &EngineSnapshot, path: &Path, clean: bool) -> Result<(), StoreErr
             orders: &orders,
             clean_shutdown: clean,
         },
+        &blobs,
     )?;
     exclude_from_backups(path);
     Ok(())
@@ -715,6 +727,7 @@ mod tests {
             hide_offline: false,
             priority: None,
             orders_pending: false,
+            rules: Arc::default(),
         }
     }
 
