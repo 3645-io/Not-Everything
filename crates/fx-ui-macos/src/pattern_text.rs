@@ -17,22 +17,58 @@
 //!   does);
 //! - a leading `/` ties a pattern to one place (`/Volumes/Media/Temp/`);
 //! - there is no `!`; case is ignored when matching.
+//!
+//! Whether a pattern can be added is the engine's call
+//! ([`fx_fs::parse_pattern`]), so the tab never takes a pattern the engine
+//! would drop; [`refusal`] says why one is refused, in one line.
 
 #![forbid(unsafe_code)]
+
+use fx_fs::{PatternError, parse_pattern};
 
 /// The line shown under the Add field for a pattern that is already in the
 /// list.
 pub const ALREADY_IN_LIST: &str = "Already in the list.";
 
-/// Whether `pattern` can be added: not empty once trimmed, not negated
-/// (`!` is not part of the syntax), not made only of slashes (it would
-/// match nothing), and on one line.
+/// The line shown under the Add field for a pattern with a tab or a line
+/// break in it (a pasted one): the settings file keeps one pattern a line.
+pub const TABS_AND_LINE_BREAKS: &str = "Patterns can\u{2019}t have tabs or line breaks.";
+
+/// The line shown under the Add field for a pattern the engine refuses.
+pub fn refusal_text(error: PatternError) -> &'static str {
+    match error {
+        PatternError::Empty => "Type a name or a pattern.",
+        PatternError::Negation => "Patterns can\u{2019}t start with \u{201c}!\u{201d}.",
+        PatternError::MatchesEverything => "This pattern would leave out every item.",
+        PatternError::EmptyName => "Patterns can\u{2019}t have two \u{201c}/\u{201d} in a row.",
+        PatternError::DotName => {
+            "\u{201c}.\u{201d} and \u{201c}..\u{201d} can\u{2019}t be names in a pattern."
+        }
+        PatternError::TrailingBackslash => {
+            "Patterns can\u{2019}t end with a lone \u{201c}\\\u{201d}."
+        }
+        PatternError::TooLong => "This pattern is too long.",
+    }
+}
+
+/// Why `pattern` can't be added, as the line under the Add field: the
+/// engine's refusal ([`refusal_text`]) or [`TABS_AND_LINE_BREAKS`]; `None`
+/// for a pattern the engine takes.
+pub fn refusal(pattern: &str) -> Option<&'static str> {
+    if let Err(error) = parse_pattern(pattern) {
+        return Some(refusal_text(error));
+    }
+    pattern
+        .trim()
+        .chars()
+        .any(char::is_control)
+        .then_some(TABS_AND_LINE_BREAKS)
+}
+
+/// Whether `pattern` can be added: the engine takes it
+/// ([`fx_fs::parse_pattern`]) and it is on one line.
 pub fn is_valid(pattern: &str) -> bool {
-    let p = pattern.trim();
-    !p.is_empty()
-        && !p.starts_with('!')
-        && !p.chars().any(|c| c.is_control())
-        && !p.trim_matches('/').is_empty()
+    refusal(pattern).is_none()
 }
 
 /// What `pattern` matches, in words, without a full stop: "Folders named
@@ -75,12 +111,16 @@ pub fn meaning(pattern: &str) -> String {
 }
 
 /// The line under the Add field for the typed `draft`: what it would match,
-/// with a full stop, or [`ALREADY_IN_LIST`] when `existing` has it; `None`
-/// while nothing is typed.
+/// with a full stop; why it can't be added ([`refusal`]); or
+/// [`ALREADY_IN_LIST`] when `existing` has it. `None` while nothing is
+/// typed.
 pub fn draft_meaning(draft: &str, existing: &[String]) -> Option<String> {
     let draft = draft.trim();
     if draft.is_empty() {
         return None;
+    }
+    if let Some(line) = refusal(draft) {
+        return Some(line.to_owned());
     }
     if existing.iter().any(|p| p == draft) {
         return Some(ALREADY_IN_LIST.to_owned());

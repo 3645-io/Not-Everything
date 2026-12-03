@@ -266,7 +266,7 @@ fn show_status(text: Option<String>) {
         return;
     }
     last.clone_from(&text);
-    window::set_status_activity(text);
+    window::set_status_activity(window::StatusPart::Network, text);
 }
 
 /// The engine's schedule for the tab's.

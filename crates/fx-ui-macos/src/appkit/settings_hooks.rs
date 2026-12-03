@@ -23,8 +23,9 @@
 //!
 //! A hook publishes only its own part of what the tabs show
 //! ([`LivePublisher::rules`], [`LivePublisher::network`],
-//! [`LivePublisher::updates`]), from any thread; and may set the status
-//! bar's busy line with `window::set_status_activity`.
+//! [`LivePublisher::updates`]), from any thread; and may set its own slot
+//! of the status bar's busy line with
+//! `window::set_status_activity(StatusPart::…, text)`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
