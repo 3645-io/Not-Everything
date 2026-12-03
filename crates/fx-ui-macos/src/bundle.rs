@@ -562,7 +562,7 @@ fn info_plist(name: &str, bundle_id: &str, exe_name: &str, icon: Option<&str>) -
     )
 }
 
-/// [`info_plist`] for a build of `channel` and candidate or beta `number`,
+/// The plist for a build of `channel` and candidate or beta `number`,
 /// with the Sparkle keys `sparkle` ([`updates::info_plist_entries`]) and,
 /// when `local_networking` is set, App Transport Security's local-network
 /// exception (the round-trip test's plain-HTTP feed).

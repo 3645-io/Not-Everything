@@ -60,11 +60,14 @@ pub struct UpdaterConfig {
     pub feed_override: Option<String>,
 }
 
+/// What runs when the updater's state changes.
+pub type ChangeCallback = Box<dyn Fn(UpdaterState)>;
+
 struct DelegateIvars {
     feed_override: Option<Retained<NSString>>,
     checking: Cell<bool>,
     failed: Cell<bool>,
-    on_change: RefCell<Option<Box<dyn Fn(UpdaterState)>>>,
+    on_change: RefCell<Option<ChangeCallback>>,
     /// Reads the updater's last check date for the state snapshot.
     updater: RefCell<Option<Retained<AnyObject>>>,
 }
@@ -335,7 +338,7 @@ pub fn state() -> Option<UpdaterState> {
 /// Has `callback` run, on the main thread, whenever the state changes: a
 /// check starts, finds something or ends, with or without an error. Replaces
 /// the previous callback. Does nothing without an updater.
-pub fn set_on_change(callback: Box<dyn Fn(UpdaterState)>) {
+pub fn set_on_change(callback: ChangeCallback) {
     if let Some(u) = current() {
         *u.delegate.ivars().on_change.borrow_mut() = Some(callback);
     }
