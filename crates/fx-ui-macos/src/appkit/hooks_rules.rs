@@ -308,7 +308,176 @@ pub(crate) fn handle(_action: SettingsAction, ctx: &Ctx<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
+
+    use fx_engine::{EngineConfig, EngineSnapshot};
+    use fx_fs::{Exclusions, VolumeEnumerator};
+    use fx_fs_macos::enumerator::MacScanner;
+    use fx_fs_macos::fsevents::source::FsEventsSource;
+    use fx_fs_macos::fsevents::stream::StreamConfig;
+    use fx_fs_macos::path_stat::MacPathStat;
+    use fx_fs_macos::scan::ScanOptions;
+    use fx_model::Entry;
+
+    use super::super::settings_hooks::live_snapshot;
     use super::*;
+
+    /// The macOS scanner, recording every folder it is asked to walk.
+    struct Counting {
+        scanner: MacScanner,
+        walks: Arc<Mutex<Vec<PathBuf>>>,
+    }
+
+    impl VolumeEnumerator for Counting {
+        fn enumerate(&self, root: &Path, sink: &mut dyn FnMut(Entry)) -> std::io::Result<()> {
+            self.walks.lock().unwrap().push(root.to_path_buf());
+            self.scanner.enumerate(root, sink)
+        }
+
+        fn enumerate_with_rules(
+            &self,
+            root: &Path,
+            rules: &Exclusions,
+            sink: &mut dyn FnMut(Entry),
+            pruned: &mut dyn FnMut(&Path, bool),
+        ) -> std::io::Result<()> {
+            self.walks.lock().unwrap().push(root.to_path_buf());
+            self.scanner.enumerate_with_rules(root, rules, sink, pruned)
+        }
+    }
+
+    /// Every indexed path below the root, relative to it.
+    fn paths(snap: &EngineSnapshot) -> BTreeSet<String> {
+        let idx = snap.index();
+        idx.live_ids()
+            .filter_map(|id| {
+                let mut names = Vec::new();
+                let mut cur = id;
+                loop {
+                    let p = idx.parent(cur);
+                    if p.is_none() || p == cur {
+                        break;
+                    }
+                    names.push(idx.name(cur).to_string());
+                    cur = p;
+                }
+                names.reverse();
+                (!names.is_empty()).then(|| names.join("/"))
+            })
+            .collect()
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The hook end to end with the real scanner and FSEvents: the engine
+    /// opens with the saved rules, and the Exclude tab's actions leave a
+    /// folder out with no walk and bring it back by walking only it, with
+    /// the progress back to nothing shown once done.
+    #[test]
+    fn the_exclude_tab_actions_change_the_index_in_place() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("fx-ui-rules-hook-{}-{nanos}", std::process::id()));
+        for file in [
+            "Archive/old.txt",
+            "Archive/Keep/k.txt",
+            "src/main.rs",
+            "web/node_modules/dep/i.js",
+        ] {
+            let p = dir.join(file);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"x").unwrap();
+        }
+        let root = fs::canonicalize(&dir).unwrap();
+        let archive = root.join("Archive");
+        let at_launch = settings(&[], &[], &["node_modules/"]);
+
+        let mut stream = StreamConfig::new(root.clone());
+        stream.path_filter = Some(root.clone());
+        stream.no_defer = true;
+        let walks = Arc::new(Mutex::new(Vec::new()));
+        let engine = Engine::open(
+            EngineConfig::new(&root)
+                .with_batch_window(Duration::from_millis(50))
+                .with_folder_rules(rules_at_open(Some(&at_launch))),
+            FsEventsSource::new(stream),
+            MacPathStat::new(),
+            Counting {
+                scanner: MacScanner::new(ScanOptions::default()),
+                walks: Arc::clone(&walks),
+            },
+        )
+        .expect("engine");
+        let engine = Arc::new(engine);
+        let all: BTreeSet<String> = [
+            "Archive",
+            "Archive/old.txt",
+            "Archive/Keep",
+            "Archive/Keep/k.txt",
+            "src",
+            "src/main.rs",
+            "web",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        wait_until("the first scan, without node_modules", || {
+            paths(&engine.snapshot()) == all
+        });
+        start(&Start {
+            engine: Some(Arc::clone(&engine)),
+            live: LivePublisher,
+        });
+        walks.lock().unwrap().clear();
+
+        // Leave out Archive: out with no walk.
+        let left_out = settings(&[archive.to_str().unwrap()], &[], &["node_modules/"]);
+        handle(
+            SettingsAction::LeaveOutFolders(vec![archive.clone()]),
+            &Ctx {
+                settings: &left_out,
+                live: LivePublisher,
+            },
+        );
+        let without: BTreeSet<String> = all
+            .iter()
+            .filter(|p| !p.starts_with("Archive"))
+            .cloned()
+            .collect();
+        wait_until("Archive left out", || paths(&engine.snapshot()) == without);
+        assert!(walks.lock().unwrap().is_empty(), "left out with no walk");
+
+        // Search it again: back with one walk, of Archive only.
+        handle(
+            SettingsAction::SearchFolderAgain(archive.clone()),
+            &Ctx {
+                settings: &at_launch,
+                live: LivePublisher,
+            },
+        );
+        wait_until("Archive back", || paths(&engine.snapshot()) == all);
+        assert_eq!(*walks.lock().unwrap(), [archive]);
+        wait_until("the progress done", || {
+            engine.rules_progress()
+                == RulesProgress::Done {
+                    removed: 0,
+                    added: 4,
+                }
+                && live_snapshot().applying.is_none()
+                && !SHOWING.load(Ordering::Acquire)
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn settings(left_out: &[&str], added_back: &[&str], patterns: &[&str]) -> Settings {
         Settings {
