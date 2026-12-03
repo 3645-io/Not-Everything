@@ -13,7 +13,11 @@
 //!   `table_spike` example measures.
 
 pub mod app;
+mod hooks_network;
+mod hooks_rules;
+mod hooks_updates;
 pub mod login_item;
+pub(crate) mod settings_hooks;
 #[cfg(feature = "measure")]
 pub mod spike;
 pub mod summon;

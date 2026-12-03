@@ -287,3 +287,43 @@ fn the_default_input_is_an_empty_ready_window() {
     assert_eq!(v.middle, Middle::Empty);
     assert_eq!(v.index, IndexSlot::UpToDate("Up to date".into()));
 }
+
+/// A busy line from the app (a network rescan, folder rules being applied)
+/// takes the place of "Up to date"; an error and the index's own scan win.
+#[test]
+fn an_activity_line_replaces_up_to_date() {
+    let idle = status_view(&ready(5));
+    assert!(matches!(idle.index, IndexSlot::UpToDate(_)));
+    let busy = status_view(&StatusInput {
+        activity: Some("Rescanning Media\u{2026} 42,000 of about 182,340"),
+        ..ready(5)
+    });
+    assert_eq!(
+        busy.index,
+        IndexSlot::Indexing {
+            text: "Rescanning Media\u{2026} 42,000 of about 182,340".to_owned(),
+            progress: None
+        }
+    );
+    // None restores "Up to date".
+    let back = status_view(&StatusInput {
+        activity: None,
+        ..ready(5)
+    });
+    assert_eq!(back.index, idle.index);
+    // The index's own scan and an error come first.
+    let scanning = status_view(&StatusInput {
+        activity: Some("Applying folder rules\u{2026}"),
+        indexing: true,
+        ..ready(5)
+    });
+    assert!(
+        matches!(&scanning.index, IndexSlot::Indexing { text, .. } if text.starts_with("Indexing"))
+    );
+    let error = status_view(&StatusInput {
+        activity: Some("x"),
+        error: Some("boom"),
+        ..ready(5)
+    });
+    assert_eq!(error.index, IndexSlot::Error("boom".to_owned()));
+}

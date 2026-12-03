@@ -11,7 +11,19 @@
 //! layout; [`ColumnSizes`]), the search chips `match_case`, `match_path` and
 //! `regex` (`true` / `false`, default `false`; [`crate::chips`]) and
 //! `index_size` (the entry count of the last complete index, for
-//! "Indexing… N of about M"; absent until there is one). Reading never fails
+//! "Indexing… N of about M"; absent until there is one), and, from 0.7, the
+//! Exclude, Network and Updates tabs' keys: `left_out` (a folder left out of
+//! search, one line per folder, in order), `added_back` (a folder inside a
+//! left-out one that is searched again, one line each; [`crate::folder_rules`]),
+//! `exclude_pattern` (a name pattern, one line each, in the simplified
+//! gitignore syntax of [`crate::pattern_text`]), `network_folder` (one line
+//! per network folder: server, share, path inside the share, the mount path
+//! last seen, display name and schedule, `|` separated;
+//! [`crate::network_folder`]) and `automatic_update_checks` (`true` /
+//! `false`, default `true`). The lists are empty by default. Paths and
+//! patterns are written with `%XX` escapes for `%`, control characters,
+//! spaces at either end and bytes that aren't UTF-8, so any path round-trips
+//! ([`crate::folder_rules::escape`]); a repeated key adds an entry. Reading never fails
 //! on content: unknown keys, lines without `=` and `#` comment lines are
 //! ignored, whitespace around keys and values is trimmed, and a bad value
 //! falls back to that field's default, so files written by older versions
@@ -39,7 +51,9 @@ use crate::chips::{Chip, QueryOptions};
 use crate::column_sizes::ColumnSizes;
 use crate::columns::SortState;
 use crate::data_folder::{create_private_file, make_dir_private};
+use crate::folder_rules::{escape, escape_path, unescape, unescape_path};
 use crate::hotkey::HotkeySpec;
+use crate::network_folder::NetworkFolder;
 use fx_channel::Channel;
 
 /// Name of the app's folder under `~/Library/Application Support`: the
@@ -58,9 +72,14 @@ const KEY_YOUR_FILES_FIRST: &str = "your_files_first";
 const KEY_SORT: &str = "sort";
 const KEY_INDEX_SIZE: &str = "index_size";
 const KEY_COLUMN_WIDTHS: &str = "column_widths";
+const KEY_LEFT_OUT: &str = "left_out";
+const KEY_ADDED_BACK: &str = "added_back";
+const KEY_EXCLUDE_PATTERN: &str = "exclude_pattern";
+const KEY_NETWORK_FOLDER: &str = "network_folder";
+const KEY_AUTOMATIC_UPDATE_CHECKS: &str = "automatic_update_checks";
 
 /// User settings. [`Default`] is this build channel's defaults.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// The global summon hotkey; defaults to the channel's
     /// ([`HotkeySpec::default_for`]): option+space, or shift+option+space
@@ -91,6 +110,21 @@ pub struct Settings {
     /// a drag ends, on each arrow key and on a reset; `None`, the default,
     /// for the default layout.
     pub column_widths: Option<ColumnSizes>,
+    /// The folders left out of search, with everything inside them (the
+    /// Exclude tab's first list); empty by default.
+    pub left_out_folders: Vec<PathBuf>,
+    /// The folders inside a left-out folder that are searched again (the
+    /// Exclude tab's second list); empty by default.
+    pub added_back_folders: Vec<PathBuf>,
+    /// The name patterns left out in every folder (the Exclude tab's Names
+    /// list), in the syntax of [`crate::pattern_text`]; empty by default.
+    pub name_patterns: Vec<String>,
+    /// The network folders searched on a rescan schedule (the Network tab);
+    /// none by default.
+    pub network_folders: Vec<NetworkFolder>,
+    /// Whether the app checks for updates by itself once a day (the Updates
+    /// tab); on by default.
+    pub automatic_update_checks: bool,
 }
 
 impl Default for Settings {
@@ -126,6 +160,11 @@ impl Settings {
             search_options: QueryOptions::default(),
             index_size: None,
             column_widths: None,
+            left_out_folders: Vec::new(),
+            added_back_folders: Vec::new(),
+            name_patterns: Vec::new(),
+            network_folders: Vec::new(),
+            automatic_update_checks: true,
         }
     }
 
@@ -133,7 +172,7 @@ impl Settings {
     /// for how unknown keys and bad values are handled.
     pub fn parse(text: &str) -> Settings {
         let defaults = Settings::default();
-        let mut s = defaults;
+        let mut s = defaults.clone();
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('#') {
@@ -171,6 +210,29 @@ impl Settings {
                 }
                 KEY_COLUMN_WIDTHS => {
                     s.column_widths = ColumnSizes::parse(value);
+                }
+                KEY_LEFT_OUT => {
+                    if !value.is_empty() {
+                        s.left_out_folders.push(unescape_path(value));
+                    }
+                }
+                KEY_ADDED_BACK => {
+                    if !value.is_empty() {
+                        s.added_back_folders.push(unescape_path(value));
+                    }
+                }
+                KEY_EXCLUDE_PATTERN => {
+                    let pattern = unescape(value);
+                    if crate::pattern_text::is_valid(&pattern) {
+                        s.name_patterns.push(pattern);
+                    }
+                }
+                KEY_NETWORK_FOLDER => {
+                    s.network_folders.extend(NetworkFolder::parse(value));
+                }
+                KEY_AUTOMATIC_UPDATE_CHECKS => {
+                    s.automatic_update_checks =
+                        parse_bool(value).unwrap_or(defaults.automatic_update_checks);
                 }
                 key => {
                     if let Some(chip) = Chip::ALL.into_iter().find(|c| c.settings_key() == key) {
@@ -211,6 +273,22 @@ impl Settings {
         }
         if let Some(widths) = self.column_widths {
             text.push_str(&format!("{KEY_COLUMN_WIDTHS}={widths}\n"));
+        }
+        text.push_str(&format!(
+            "{KEY_AUTOMATIC_UPDATE_CHECKS}={}\n",
+            self.automatic_update_checks
+        ));
+        for folder in &self.left_out_folders {
+            text.push_str(&format!("{KEY_LEFT_OUT}={}\n", escape_path(folder, &[])));
+        }
+        for folder in &self.added_back_folders {
+            text.push_str(&format!("{KEY_ADDED_BACK}={}\n", escape_path(folder, &[])));
+        }
+        for pattern in &self.name_patterns {
+            text.push_str(&format!("{KEY_EXCLUDE_PATTERN}={}\n", escape(pattern, &[])));
+        }
+        for folder in &self.network_folders {
+            text.push_str(&format!("{KEY_NETWORK_FOLDER}={}\n", folder.to_text()));
         }
         text
     }

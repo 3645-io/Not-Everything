@@ -351,6 +351,7 @@ impl WinController {
                 hotkey: r.settings.hotkey,
                 launch_at_login: r.login.is_on(),
                 access: r.onboarding.access(),
+                network_folders: !r.settings.network_folders.is_empty(),
             };
             (state, r.status_item.clone())
         }) else {
@@ -435,6 +436,9 @@ impl WinController {
             MenuAction::ShowSettings => self.show_settings(),
             MenuAction::ToggleLaunchAtLogin => self.toggle_launch_at_login(),
             MenuAction::GrantFullDiskAccess => self.onboarding_event(OnboardingEvent::GrantClicked),
+            MenuAction::RescanNetworkFolders => {
+                self.settings_action(crate::settings_pages::SettingsAction::RescanAll)
+            }
             MenuAction::Quit => {
                 NSApplication::sharedApplication(MainThreadMarker::from(self)).terminate(None)
             }
