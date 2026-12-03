@@ -1077,6 +1077,12 @@ define_class!(
             ))))
         }
 
+        /// Chosen, for VoiceOver (a list row, a tab).
+        #[unsafe(method(isAccessibilitySelected))]
+        fn is_accessibility_selected(&self) -> bool {
+            self.state() == NSControlStateValueOn
+        }
+
         #[unsafe(method(updateLayer))]
         fn update_layer(&self) {
             self.apply();
@@ -1143,7 +1149,6 @@ define_class!(
 impl ChoiceControl {
     /// Calls `hook` with `true` when the pointer enters the control and
     /// `false` when it leaves (a pick or tab only).
-    #[allow(dead_code)] // The tab bar uses it once the window shows the tabs.
     pub(super) fn on_hover(&self, hook: impl Fn(bool) + 'static) {
         *self.ivars().hover_hook.borrow_mut() = Some(Box::new(hook));
     }
@@ -1821,6 +1826,12 @@ define_class!(
             self.with_control(|c| c.settings_pressed(tag));
         }
 
+        /// The spinner timer fired.
+        #[unsafe(method(spinTick:))]
+        fn spin_tick(&self, _timer: Option<&AnyObject>) {
+            self.with(|c| c.settings_spin_tick());
+        }
+
         /// The Check for updates automatically switch.
         #[unsafe(method(autoUpdatesSwitched:))]
         fn auto_updates_switched(&self, sender: &NSButton) {
@@ -1950,6 +1961,11 @@ impl SettingsTarget {
         sel!(settingsPressed:)
     }
 
+    /// The selector the spinner timer sends.
+    pub(super) fn spin_action() -> objc2::runtime::Sel {
+        sel!(spinTick:)
+    }
+
     /// The selector the automatic-check switch sends.
     pub(super) fn auto_updates_action() -> objc2::runtime::Sel {
         sel!(autoUpdatesSwitched:)
@@ -1972,7 +1988,6 @@ fn field_tag(notification: &NSNotification) -> isize {
 
 /// The tags that say which control of the 0.7 tabs sent
 /// [`SettingsTarget::pressed_action`].
-#[allow(dead_code)] // Used once the window shows the tabs.
 pub(super) mod tags {
     /// The tabs: this plus the tab's place.
     pub const TAB: isize = 100;

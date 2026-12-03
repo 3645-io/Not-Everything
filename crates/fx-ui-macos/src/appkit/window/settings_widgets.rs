@@ -16,8 +16,6 @@
 //!
 //! Work in progress: the window doesn't use these yet.
 
-#![allow(dead_code)]
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -30,7 +28,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL};
 
-use super::settings_controls::{FlippedView, Look, SettingsTarget, SurfaceView};
+use super::settings_controls::{Look, SettingsTarget, SurfaceView};
 use super::surfaces::image_from_pixmaps;
 use crate::settings_view::layout::Frame;
 use crate::surface::{render_progress_fill, render_spinner};
@@ -103,11 +101,6 @@ impl FieldControl {
     pub(super) fn set_looks(&self, rest: Look, focused: Look) {
         *self.ivars().looks.borrow_mut() = [rest, focused];
         self.show_well();
-    }
-
-    /// Whether the field has the focus.
-    pub(super) fn is_focused(&self) -> bool {
-        self.ivars().focused.get()
     }
 
     /// The focus came or went.
@@ -396,11 +389,6 @@ impl Spinner {
                 .set(frame, Look::Picture(images[step % SPINNER_STEPS].clone()));
         }
     }
-
-    /// Whether the spinner shows.
-    pub(super) fn is_shown(&self) -> bool {
-        !self.view.isHidden()
-    }
 }
 
 /// The progress bar's filled part, `width` × `height` points, as a look.
@@ -410,9 +398,4 @@ pub(super) fn progress_fill(width: f64, height: f64, scales: &[f64]) -> Look {
         .map(|&s| render_progress_fill(width, height, s))
         .collect();
     Look::Picture(image_from_pixmaps(NSSize::new(width, height), &maps))
-}
-
-/// A plain flipped container for a tab's views.
-pub(super) fn container(mtm: MainThreadMarker) -> Retained<FlippedView> {
-    FlippedView::new(mtm)
 }

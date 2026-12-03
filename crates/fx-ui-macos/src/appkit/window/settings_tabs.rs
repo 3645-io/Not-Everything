@@ -18,8 +18,6 @@
 //! Work in progress: the window doesn't show these views yet (see the
 //! report), so nothing here is used.
 
-#![allow(dead_code)]
-
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -31,7 +29,7 @@ use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSAccessibilityListRole, NSAccessibilityRowRole,
     NSImage, NSImageScaling, NSImageView, NSTextAlignment, NSView,
 };
-use objc2_foundation::{NSRect, NSString};
+use objc2_foundation::NSString;
 
 use super::paint;
 use super::settings_controls::{
@@ -184,6 +182,10 @@ impl RowText {
             .height(layout::row_text_width(content_width, control_width))
     }
 
+    pub(super) fn set_hidden(&self, hidden: bool) {
+        set_hidden(&[&self.label, &self.caption], hidden);
+    }
+
     /// Places the name at `text`'s top (indented by `indent`) and the
     /// caption under it.
     pub(super) fn place(&self, text: Frame, caption_height: f64, indent: f64) {
@@ -200,10 +202,6 @@ impl RowText {
             text.width,
             caption_height,
         ));
-    }
-
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        set_hidden(&[&self.label, &self.caption], hidden);
     }
 }
 
@@ -243,14 +241,14 @@ impl CardUi {
         (card, x, w)
     }
 
+    pub(super) fn set_hidden(&self, hidden: bool) {
+        set_hidden(&[&self.panel, &self.title], hidden);
+    }
+
     /// Shows the card ended at `frame`.
     pub(super) fn end(&self, kit: &Kit, frame: Frame) {
         self.panel
             .set(frame, kit.look(Surface::Panel, (frame.width, frame.height)));
-    }
-
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        set_hidden(&[&self.panel, &self.title], hidden);
     }
 }
 
@@ -319,6 +317,10 @@ impl Button {
             .setAccessibilityLabel(Some(&NSString::from_str(spoken)));
     }
 
+    pub(super) fn set_hidden(&self, hidden: bool) {
+        set_hidden(&[&self.surface, &self.control], hidden);
+    }
+
     /// The button's size around its title.
     pub(super) fn size(&self) -> (f64, f64) {
         let w = self.label.width();
@@ -365,10 +367,6 @@ impl Button {
             None => self.label.place(rel(layout::button_text(frame), frame)),
         }
         set_hidden(&[&self.surface, &self.control], false);
-    }
-
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        set_hidden(&[&self.surface, &self.control], hidden);
     }
 }
 
@@ -478,10 +476,6 @@ impl PlusMinusUi {
         }
         set_hidden(&[&self.group, &self.holder], false);
         pm.group
-    }
-
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        set_hidden(&[&self.group, &self.holder], hidden);
     }
 
     /// Makes both buttons track the pointer (their hover look).
@@ -796,45 +790,12 @@ impl ListUi {
         );
     }
 
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        set_hidden(&[&self.well, &self.holder, &self.empty], hidden);
-    }
-
     /// Forgets the rows' hover looks (the window closed).
     pub(super) fn reset_hover(&self) {
         for row in self.rows.borrow().iter() {
             row.button.reset_hover();
         }
     }
-
-    /// Whether any row shows a spinner.
-    pub(super) fn spins(&self) -> bool {
-        self.rows
-            .borrow()
-            .iter()
-            .any(|r| !r.button.isHidden() && r.spinner.is_shown())
-    }
-
-    /// Steps the shown spinners to `step`.
-    pub(super) fn step(&self, kit: &Kit, step: usize) {
-        for row in self.rows.borrow().iter() {
-            if row.spinner.is_shown() {
-                row.spinner.set(
-                    Some(rel_frame_of(&row.spinner.view)),
-                    kit.color(Token::Line),
-                    kit.color(Token::GreenInk),
-                    &[1.0, 2.0],
-                    step,
-                );
-            }
-        }
-    }
-}
-
-/// A spinner view's current frame as a [`Frame`] in its parent.
-fn rel_frame_of(view: &NSView) -> Frame {
-    let r: NSRect = view.frame();
-    Frame::new(r.origin.x, r.origin.y, r.size.width, r.size.height)
 }
 
 // ---------------------------------------------------------------- exclude
@@ -1389,45 +1350,6 @@ impl ExcludeUi {
         }
     }
 
-    /// Whether anything on the tab spins.
-    pub(super) fn spins(&self, input: &PageInput) -> bool {
-        input.live.applying.is_some() || self.out.list.spins() || self.back.list.spins()
-    }
-
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        self.folders_card.set_hidden(hidden);
-        self.names_card.set_hidden(hidden);
-        for b in [&self.out, &self.back] {
-            b.label.set_hidden(hidden);
-            b.list.set_hidden(hidden);
-            b.bar.set_hidden(hidden);
-        }
-        let all: [&NSView; 11] = [
-            &self.rule,
-            &self.status,
-            &self.callout,
-            &self.callout_text,
-            &self.note,
-            &self.draft,
-            &self.no_patterns,
-            &self.patterns_well,
-            &self.patterns_holder,
-            &self.field_well,
-            &self.field,
-        ];
-        if hidden {
-            set_hidden(&all, true);
-            set_hidden(&[&self.help, &self.help_surface], true);
-            self.names.set_hidden(true);
-            self.profile.set_hidden(true);
-            self.add.set_hidden(true);
-            self.status_spinner.set(None, Rgb(0), Rgb(0), &[], 0);
-        } else {
-            set_hidden(&[&self.rule, &self.note], false);
-            self.names.set_hidden(false);
-        }
-    }
-
     /// The Add a Profile button's frame in the page, for the menu.
     pub(super) fn profile_button(&self) -> &PushControl {
         &self.profile.control
@@ -1443,22 +1365,6 @@ impl ExcludeUi {
         self.back.list.reset_hover();
         self.out.bar.reset_hover();
         self.back.bar.reset_hover();
-    }
-
-    /// Steps the spinners of the lists.
-    pub(super) fn step(&self, kit: &Kit, input: &PageInput) {
-        self.out.list.step(kit, input.step);
-        self.back.list.step(kit, input.step);
-        if input.live.applying.is_some() && self.status_spinner.is_shown() {
-            let f = rel_frame_of(&self.status_spinner.view);
-            self.status_spinner.set(
-                Some(f),
-                kit.color(Token::Line),
-                kit.color(Token::GreenInk),
-                &[1.0, 2.0],
-                input.step,
-            );
-        }
     }
 }
 
@@ -1742,33 +1648,9 @@ impl NetworkUi {
         );
     }
 
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        self.list_card.set_hidden(hidden);
-        self.share_card.set_hidden(hidden);
-        self.label.set_hidden(hidden);
-        self.list.set_hidden(hidden);
-        self.bar.set_hidden(hidden);
-        self.rescan_all.set_hidden(hidden);
-        if hidden {
-            self.hide_share();
-        } else {
-            self.rescan_label.set_hidden(false);
-            self.status.set_hidden(false);
-        }
-    }
-
     /// The schedule pop-up button.
     pub(super) fn schedule_button(&self) -> &PushControl {
         &self.schedule.control
-    }
-
-    /// Whether anything on the tab spins.
-    pub(super) fn spins(&self) -> bool {
-        self.list.spins()
-    }
-
-    pub(super) fn step(&self, kit: &Kit, input: &PageInput) {
-        self.list.step(kit, input.step);
     }
 
     pub(super) fn reset_hover(&self) {
@@ -1890,36 +1772,6 @@ impl UpdatesUi {
             NSTextAlignment::Center,
         );
         self.footnote.place(sheet.footnote());
-    }
-
-    pub(super) fn set_hidden(&self, hidden: bool) {
-        self.card.set_hidden(hidden);
-        self.auto.set_hidden(hidden);
-        self.status.set_hidden(hidden);
-        self.check.set_hidden(hidden);
-        set_hidden(
-            &[&self.auto_switch, &self.divider, &self.note, &self.footnote],
-            hidden,
-        );
-        if hidden {
-            self.spinner.set(None, Rgb(0), Rgb(0), &[], 0);
-        }
-    }
-
-    pub(super) fn spins(&self) -> bool {
-        self.spinner.is_shown()
-    }
-
-    pub(super) fn step(&self, kit: &Kit, step: usize) {
-        if self.spinner.is_shown() {
-            self.spinner.set(
-                Some(rel_frame_of(&self.spinner.view)),
-                kit.color(Token::Line),
-                kit.color(Token::GreenInk),
-                &[1.0, 2.0],
-                step,
-            );
-        }
     }
 }
 
