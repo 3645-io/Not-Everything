@@ -157,6 +157,8 @@ pub mod profiles;
 pub mod quick_look;
 pub mod quit;
 pub mod settings;
+#[cfg(feature = "measure")]
+pub mod settings_demo;
 pub mod settings_pages;
 pub mod settings_view;
 pub mod shortcut_recorder;

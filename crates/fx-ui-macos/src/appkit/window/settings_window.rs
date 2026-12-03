@@ -102,6 +102,24 @@ thread_local! {
     static LIVE: RefCell<SettingsLive> = RefCell::new(SettingsLive::default());
 }
 
+#[cfg(feature = "measure")]
+thread_local! {
+    /// The home folder a `--settings-demo` run abbreviates, in place of the
+    /// real one.
+    static DEMO_HOME: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The home folder the lists abbreviate as "~".
+fn home_folder() -> Option<std::path::PathBuf> {
+    #[cfg(feature = "measure")]
+    if let Some(home) = DEMO_HOME.with(|h| h.borrow().clone()) {
+        return Some(home);
+    }
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Now, in Unix seconds.
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -1590,6 +1608,71 @@ impl WinController {
         }
         self.with_resident(|r| r.observing_appearance = true);
         self.refresh_look();
+        #[cfg(feature = "measure")]
+        self.show_settings_for_measure();
+    }
+
+    /// `--settings-tab` and `--settings-demo`: shows the Settings window in
+    /// the background (the app isn't activated, the window isn't made key)
+    /// on the tab and in the demo state asked for, and prints its window
+    /// number (the CGWindowID `screencapture -l` takes).
+    #[cfg(feature = "measure")]
+    fn show_settings_for_measure(&self) {
+        let Some((tab, demo)) = crate::app_args::measure_settings::requested() else {
+            return;
+        };
+        let Some(ui) = self.settings_ui_built() else {
+            return;
+        };
+        let now = now_secs();
+        let tz = crate::appkit::time_zone::SystemTimeZone::new();
+        let off = i64::from(crate::formats::LocalOffset::offset_at(&tz, now));
+        let mut syntax = false;
+        if let Some(name) = demo {
+            let base = self.settings_now().unwrap_or_default();
+            match crate::settings_demo::demo(&name, &base, now, off) {
+                Some(d) => {
+                    DEMO_HOME.with(|h| {
+                        *h.borrow_mut() =
+                            Some(std::path::PathBuf::from(crate::settings_demo::DEMO_HOME));
+                    });
+                    LIVE.with(|l| *l.borrow_mut() = d.live.clone());
+                    {
+                        let mut local = ui.0.local.borrow_mut();
+                        local.out_sel = d
+                            .out_sel
+                            .and_then(|n| d.settings.left_out_folders.get(n).cloned());
+                        local.back_sel = d
+                            .back_sel
+                            .and_then(|n| d.settings.added_back_folders.get(n).cloned());
+                        local.net_sel = d
+                            .net_sel
+                            .and_then(|n| d.settings.network_folders.get(n).map(|f| f.key()));
+                        local.callout = d.callout.clone();
+                    }
+                    ui.0.tab.set(d.tab);
+                    if let Some(text) = &d.pattern_text {
+                        ui.0.exclude.field.setStringValue(&NSString::from_str(text));
+                    }
+                    syntax = d.syntax;
+                    self.with_resident(|r| r.settings = d.settings.clone());
+                }
+                None => eprintln!("unknown --settings-demo {name:?}"),
+            }
+        }
+        if let Some(t) = tab.as_deref().and_then(SettingsTab::parse) {
+            ui.0.tab.set(t);
+        }
+        if let Some(state) = self.settings_state() {
+            ui.update(&state);
+        }
+        ui.fit_window(true);
+        ui.0.window.center();
+        ui.0.window.orderFront(None);
+        eprintln!("settings-window-number {}", ui.0.window.windowNumber());
+        if syntax {
+            self.toggle_syntax(&ui);
+        }
     }
 
     /// Stops observing the effective appearance (at termination).
@@ -1673,9 +1756,21 @@ impl WinController {
             theme: Theme::for_dark(dark),
             live: LIVE.with(|l| l.borrow().clone()),
             now: now_secs(),
-            home: std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .map(std::path::PathBuf::from),
+            home: home_folder(),
+        })
+    }
+
+    /// The Settings window's views, built the first time.
+    fn settings_ui_built(&self) -> Option<SettingsUi> {
+        let mtm = MainThreadMarker::from(self);
+        let existing = self.with_resident(|r| r.settings_ui.clone())?;
+        Some(match existing {
+            Some(ui) => ui,
+            None => {
+                let ui = SettingsUi::new(mtm, self);
+                self.with_resident(|r| r.settings_ui = Some(ui.clone()));
+                ui
+            }
         })
     }
 
