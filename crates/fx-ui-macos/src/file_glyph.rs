@@ -142,11 +142,31 @@ pub enum Glyph {
     SortUp,
     /// The descending sort chevron.
     SortDown,
+    /// A folder without the inner line: the Settings lists' folder rows.
+    FolderPlain,
+    /// The General tab's gear.
+    TabGeneral,
+    /// The Exclude tab's struck-through circle.
+    TabExclude,
+    /// The Network tab's globe.
+    TabNetwork,
+    /// The Appearance tab's half-filled circle.
+    TabAppearance,
+    /// The Updates tab's two arrows.
+    TabUpdates,
+    /// Two stacked servers: the Network list's rows.
+    Server,
+    /// The + of a list's buttons.
+    Plus,
+    /// The − of a list's buttons.
+    Minus,
+    /// The × that removes a pattern.
+    Close,
 }
 
 impl Glyph {
     /// Every glyph.
-    pub const ALL: FixedList<Glyph, 7> = FixedList([
+    pub const ALL: FixedList<Glyph, 17> = FixedList([
         Glyph::Folder,
         Glyph::Document,
         Glyph::Image,
@@ -154,15 +174,37 @@ impl Glyph {
         Glyph::Search,
         Glyph::SortUp,
         Glyph::SortDown,
+        Glyph::FolderPlain,
+        Glyph::TabGeneral,
+        Glyph::TabExclude,
+        Glyph::TabNetwork,
+        Glyph::TabAppearance,
+        Glyph::TabUpdates,
+        Glyph::Server,
+        Glyph::Plus,
+        Glyph::Minus,
+        Glyph::Close,
     ]);
 
     /// The glyph's stroke in grid units: [`STROKE_WIDTH`], or 2 for the
-    /// sort chevrons (`.ne-th svg { stroke-width: 2 }`).
+    /// sort chevrons (`.ne-th svg { stroke-width: 2 }`) and the Settings
+    /// lists' buttons (`.ne-pm svg`, `.ne-icon-btn svg`, `.ne-popup svg`).
     pub const fn stroke_width(self) -> f64 {
         match self {
-            Glyph::SortUp | Glyph::SortDown => 2.0,
+            Glyph::SortUp | Glyph::SortDown | Glyph::Plus | Glyph::Minus | Glyph::Close => 2.0,
             _ => STROKE_WIDTH,
         }
+    }
+
+    /// The part of the glyph that is filled, as well as stroked: the
+    /// Appearance tab's half disc (`fill: currentColor`); empty for the
+    /// others.
+    pub fn fill_path(self) -> Vec<PathOp> {
+        let mut b = PathBuilder::default();
+        if self == Glyph::TabAppearance {
+            b.svg("M10 3a7 7 0 0 0 0 14z");
+        }
+        b.ops
     }
 
     /// The glyph's path on the [`GRID`]. The SVG it transcribes is quoted
@@ -234,6 +276,48 @@ impl Glyph {
                 // M6 8l4 4 4-4
                 b.move_to(6.0, 8.0).line_to(10.0, 12.0).line_to(14.0, 8.0);
             }
+            // The Settings glyphs are the toolbar board's SVG paths, read
+            // by `PathBuilder::svg`.
+            Glyph::FolderPlain => {
+                b.svg("M2.75 6.25c0-.83.67-1.5 1.5-1.5h3.4l1.6 1.75h6.5c.83 0 1.5.67 1.5 1.5v6.75c0 .83-.67 1.5-1.5 1.5H4.25c-.83 0-1.5-.67-1.5-1.5z");
+            }
+            Glyph::TabGeneral => {
+                b.circle(10.0, 10.0, 2.25);
+                b.circle(10.0, 10.0, 4.9);
+                b.svg("M10 2.75v2.1M10 15.15v2.1M2.75 10h2.1M15.15 10h2.1M4.87 4.87l1.49 1.49M13.64 13.64l1.49 1.49M4.87 15.13l1.49-1.49M13.64 6.36l1.49-1.49");
+            }
+            Glyph::TabExclude => {
+                b.circle(10.0, 10.0, 7.0);
+                b.svg("M5.05 14.95l9.9-9.9");
+            }
+            Glyph::TabNetwork => {
+                b.circle(10.0, 10.0, 7.0);
+                b.svg("M3 10h14");
+                b.svg("M10 3c1.9 2 2.85 4.35 2.85 7S11.9 15 10 17c-1.9-2-2.85-4.35-2.85-7S8.1 5 10 3z");
+            }
+            Glyph::TabAppearance => {
+                b.circle(10.0, 10.0, 7.0);
+                b.svg("M10 3a7 7 0 0 0 0 14z");
+            }
+            Glyph::TabUpdates => {
+                b.svg("M15.25 7.5A5.75 5.75 0 0 0 4.9 6.1");
+                b.svg("M4.75 12.5a5.75 5.75 0 0 0 10.35 1.4");
+                b.svg("M4.4 3.4v3.1h3.1M15.6 16.6v-3.1h-3.1");
+            }
+            Glyph::Server => {
+                b.rounded_rect(3.25, 3.75, 13.5, 5.0, 1.25);
+                b.rounded_rect(3.25, 11.25, 13.5, 5.0, 1.25);
+                b.svg("M6 6.25h.01M6 13.75h.01");
+            }
+            Glyph::Plus => {
+                b.svg("M10 5v10M5 10h10");
+            }
+            Glyph::Minus => {
+                b.svg("M5 10h10");
+            }
+            Glyph::Close => {
+                b.svg("M6 6l8 8M14 6l-8 8");
+            }
         }
         b.ops
     }
@@ -289,6 +373,163 @@ impl PathBuilder {
         self
     }
 
+    fn cubic_to(&mut self, c1: Point, c2: Point, end: Point) -> &mut Self {
+        self.ops.push(PathOp::CubicTo(c1, c2, end));
+        self.current = Some(end);
+        self
+    }
+
+    /// An SVG elliptical arc (`A rx ry rotation large sweep x y`, rotation
+    /// 0) from the current point to (`x`, `y`), as cubic Béziers of at most
+    /// a quarter turn each: the centre follows from the end points as the
+    /// SVG specification's implementation notes give it.
+    fn arc_svg(&mut self, rx: f64, ry: f64, large: bool, sweep: bool, x: f64, y: f64) -> &mut Self {
+        let Some(from) = self.current else {
+            return self.move_to(x, y);
+        };
+        let (mut rx, mut ry) = (rx.abs(), ry.abs());
+        if rx == 0.0 || ry == 0.0 || (from.x == x && from.y == y) {
+            return self.line_to(x, y);
+        }
+        let (dx, dy) = ((from.x - x) / 2.0, (from.y - y) / 2.0);
+        let lambda = dx * dx / (rx * rx) + dy * dy / (ry * ry);
+        if lambda > 1.0 {
+            let k = lambda.sqrt();
+            rx *= k;
+            ry *= k;
+        }
+        let num = rx * rx * ry * ry - rx * rx * dy * dy - ry * ry * dx * dx;
+        let den = rx * rx * dy * dy + ry * ry * dx * dx;
+        let sign = if large == sweep { -1.0 } else { 1.0 };
+        let coef = sign * (num / den).max(0.0).sqrt();
+        let (cxp, cyp) = (coef * rx * dy / ry, -coef * ry * dx / rx);
+        let (cx, cy) = (cxp + (from.x + x) / 2.0, cyp + (from.y + y) / 2.0);
+        let theta1 = ((dy - cyp) / ry).atan2((dx - cxp) / rx);
+        let theta2 = ((-dy - cyp) / ry).atan2((-dx - cxp) / rx);
+        let mut delta = theta2 - theta1;
+        if !sweep && delta > 0.0 {
+            delta -= std::f64::consts::TAU;
+        } else if sweep && delta < 0.0 {
+            delta += std::f64::consts::TAU;
+        }
+        let pieces = (delta.abs() / std::f64::consts::FRAC_PI_2 - 1e-9)
+            .ceil()
+            .max(1.0) as usize;
+        let step = delta / pieces as f64;
+        let alpha = 4.0 / 3.0 * (step / 4.0).tan();
+        let at = |t: f64| Point {
+            x: cx + rx * t.cos(),
+            y: cy + ry * t.sin(),
+        };
+        let slope = |t: f64| (-rx * t.sin(), ry * t.cos());
+        for i in 0..pieces {
+            let (a, b) = (theta1 + step * i as f64, theta1 + step * (i + 1) as f64);
+            let p0 = at(a);
+            let p3 = if i + 1 == pieces {
+                Point { x, y }
+            } else {
+                at(b)
+            };
+            let (d0, d3) = (slope(a), slope(b));
+            let c1 = Point {
+                x: p0.x + alpha * d0.0,
+                y: p0.y + alpha * d0.1,
+            };
+            let c2 = Point {
+                x: p3.x - alpha * d3.0,
+                y: p3.y - alpha * d3.1,
+            };
+            self.cubic_to(c1, c2, p3);
+        }
+        self
+    }
+
+    /// Appends the SVG path data `d`: the commands `M m L l H h V v C c S
+    /// s A a Z z` (the toolbar board's glyphs use no others).
+    fn svg(&mut self, d: &str) -> &mut Self {
+        let mut tokens = SvgTokens::new(d);
+        let mut start = Point { x: 0.0, y: 0.0 };
+        let mut last_control: Option<Point> = None;
+        let mut cmd = ' ';
+        loop {
+            if let Some(next) = tokens.command() {
+                cmd = next;
+            } else if !tokens.more() {
+                break;
+            }
+            let rel = cmd.is_ascii_lowercase();
+            let cur = self.current.unwrap_or(Point { x: 0.0, y: 0.0 });
+            let abs = |p: Point| {
+                if rel {
+                    Point {
+                        x: cur.x + p.x,
+                        y: cur.y + p.y,
+                    }
+                } else {
+                    p
+                }
+            };
+            let mut keep_control = None;
+            match cmd.to_ascii_uppercase() {
+                'M' => {
+                    let p = abs(tokens.point());
+                    self.move_to(p.x, p.y);
+                    start = p;
+                    // Further pairs are lines.
+                    cmd = if rel { 'l' } else { 'L' };
+                }
+                'L' => {
+                    let p = abs(tokens.point());
+                    self.line_to(p.x, p.y);
+                }
+                'H' => {
+                    let v = tokens.number();
+                    let x = if rel { cur.x + v } else { v };
+                    self.line_to(x, cur.y);
+                }
+                'V' => {
+                    let v = tokens.number();
+                    let y = if rel { cur.y + v } else { v };
+                    self.line_to(cur.x, y);
+                }
+                'C' => {
+                    let c1 = abs(tokens.point());
+                    let c2 = abs(tokens.point());
+                    let end = abs(tokens.point());
+                    self.cubic_to(c1, c2, end);
+                    keep_control = Some(c2);
+                }
+                'S' => {
+                    let c1 = match last_control {
+                        Some(c) => Point {
+                            x: 2.0 * cur.x - c.x,
+                            y: 2.0 * cur.y - c.y,
+                        },
+                        None => cur,
+                    };
+                    let c2 = abs(tokens.point());
+                    let end = abs(tokens.point());
+                    self.cubic_to(c1, c2, end);
+                    keep_control = Some(c2);
+                }
+                'A' => {
+                    let (rx, ry, _rotation) = (tokens.number(), tokens.number(), tokens.number());
+                    let (large, sweep) = (tokens.number() != 0.0, tokens.number() != 0.0);
+                    let end = abs(tokens.point());
+                    self.arc_svg(rx, ry, large, sweep, end.x, end.y);
+                }
+                'Z' => {
+                    self.close();
+                    self.current = Some(start);
+                    cmd = ' ';
+                }
+                _ => break,
+            }
+            last_control = keep_control;
+        }
+        self
+    }
+
     /// An SVG `<rect>` with `rx`: clockwise from the top edge's left end.
     fn rounded_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) -> &mut Self {
         let (right, bottom) = (x + w, y + h);
@@ -312,6 +553,77 @@ impl PathBuilder {
             .arc_to(cx, cy - r, cx, cy)
             .arc_to(cx + r, cy, cx, cy)
             .close()
+    }
+}
+
+/// The numbers and commands of SVG path data.
+struct SvgTokens<'a> {
+    text: &'a [u8],
+    at: usize,
+}
+
+impl<'a> SvgTokens<'a> {
+    fn new(d: &'a str) -> SvgTokens<'a> {
+        SvgTokens {
+            text: d.as_bytes(),
+            at: 0,
+        }
+    }
+
+    fn skip(&mut self) {
+        while self.at < self.text.len() && matches!(self.text[self.at], b' ' | b',' | b'\n' | b'\t')
+        {
+            self.at += 1;
+        }
+    }
+
+    /// The next command letter, if the data is at one.
+    fn command(&mut self) -> Option<char> {
+        self.skip();
+        let c = char::from(*self.text.get(self.at)?);
+        c.is_ascii_alphabetic().then(|| {
+            self.at += 1;
+            c
+        })
+    }
+
+    /// Whether a number follows (an implicit repeat of the command).
+    fn more(&mut self) -> bool {
+        self.skip();
+        self.text
+            .get(self.at)
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.'))
+    }
+
+    /// The next number: a sign, digits and at most one point; a second
+    /// point starts the next number (".67.5").
+    fn number(&mut self) -> f64 {
+        self.skip();
+        let start = self.at;
+        if matches!(self.text.get(self.at), Some(b'-' | b'+')) {
+            self.at += 1;
+        }
+        let mut seen_point = false;
+        while let Some(&c) = self.text.get(self.at) {
+            if c.is_ascii_digit() {
+                self.at += 1;
+            } else if c == b'.' && !seen_point {
+                seen_point = true;
+                self.at += 1;
+            } else {
+                break;
+            }
+        }
+        std::str::from_utf8(&self.text[start..self.at])
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0.0)
+    }
+
+    fn point(&mut self) -> Point {
+        let x = self.number();
+        let y = self.number();
+        Point { x, y }
     }
 }
 
