@@ -1788,7 +1788,9 @@ impl WinController {
         })
     }
 
-    /// The Settings window's views, built the first time.
+    /// The Settings window's views, built the first time (a measurement
+    /// run builds them at launch).
+    #[cfg(feature = "measure")]
     fn settings_ui_built(&self) -> Option<SettingsUi> {
         let mtm = MainThreadMarker::from(self);
         let existing = self.with_resident(|r| r.settings_ui.clone())?;
