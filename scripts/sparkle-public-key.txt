@@ -18,3 +18,4 @@
 # refuse updates signed with the new one, so every user would install the
 # next version by hand.
 
+T5i2aPf43cavgcyHIQ59ON7idUUGft/nFvI7Fxny+O4=
