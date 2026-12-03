@@ -62,6 +62,13 @@ impl CommandQueue {
         self.lock().is_empty()
     }
 
+    /// Whether new folder rules wait in the queue.
+    pub(crate) fn has_rules(&self) -> bool {
+        self.lock()
+            .iter()
+            .any(|c| matches!(c, Command::ApplyRules { .. }))
+    }
+
     /// Takes every queued command, in order. Only the last
     /// [`Command::ApplyRules`] is kept, in its place: the rules it carries
     /// replace any given before.
@@ -115,5 +122,17 @@ mod tests {
             })
             .collect();
         assert_eq!(shape, ["rescan /x", "rules b", "rescan /y"]);
+    }
+
+    #[test]
+    fn has_rules_sees_only_queued_rules() {
+        let q = CommandQueue::default();
+        assert!(!q.has_rules());
+        q.push(Command::RescanPath("/x".into()));
+        assert!(!q.has_rules());
+        q.push(rules("a"));
+        assert!(q.has_rules());
+        q.take();
+        assert!(!q.has_rules());
     }
 }

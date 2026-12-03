@@ -123,9 +123,9 @@ pub trait VolumeEnumerator {
 /// [`reconcile_path`](crate::reconcile_path).
 ///
 /// Implementations use lstat semantics: a symbolic link is reported as an
-/// [`EntryKind::Symlink`](fx_model::EntryKind::Symlink) entry and is never
-/// followed. The returned entry carries the same key, parent key, name and
-/// metadata that the platform's [`VolumeEnumerator`] would report for it.
+/// [`EntryKind::Symlink`] entry and is never followed. The returned entry
+/// carries the same key, parent key, name and metadata that the platform's
+/// [`VolumeEnumerator`] would report for it.
 pub trait PathStat {
     /// Stats `path` (absolute) without following a final symlink.
     ///
