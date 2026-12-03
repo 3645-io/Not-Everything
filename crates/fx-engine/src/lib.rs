@@ -164,7 +164,7 @@ pub use config::{
 pub use fx_query::QueryOptions;
 pub use health::EngineHealth;
 pub use memory::MemoryReport;
-pub use network::{NetworkError, NetworkSetup};
+pub use network::{DEFAULT_MOUNT_POLL, NetworkError, NetworkSetup};
 pub use query::{Page, Positions};
 pub use reader::{ReadError, ReadOptions, ReadPage, SearchError, StoreReader};
 pub use rules::RulesProgress;

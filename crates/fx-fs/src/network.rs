@@ -27,8 +27,8 @@
 //!   removed meanwhile) is reported in [`WalkChunk::unread`], so its old
 //!   entries can be kept, and the walk goes on.
 //! * Only listings are read, never a file's contents: the reader opens
-//!   folders only, and lists them with `getattrlistbulk` ([`BulkReader`],
-//!   macOS only).
+//!   folders only, and lists them with `getattrlistbulk` (macOS only:
+//!   `fx_fs_macos::network::BulkReader`).
 //! * Entries go to the sink in parent-before-child order, in chunks of at
 //!   most [`WalkOptions::chunk`] (a few thousand, [`DEFAULT_CHUNK`]), so a
 //!   receiver can apply each chunk as it comes.
