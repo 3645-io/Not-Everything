@@ -728,6 +728,7 @@ mod tests {
             priority: None,
             orders_pending: false,
             rules: Arc::default(),
+            shown_network: Arc::default(),
         }
     }
 

@@ -511,12 +511,14 @@ impl NetworkFolders {
 
     /// When [`poll`](Self::poll) next has something to start, if nothing
     /// else happens first: the earliest scheduled rescan of a mounted
-    /// folder. `None` when no rescan is scheduled.
+    /// folder that is neither being walked nor queued. `None` when no
+    /// rescan is scheduled.
     #[must_use]
     pub fn next_wake(&self, clock: &dyn Clock) -> Option<UnixTime> {
         let now = clock.now();
         self.folders
             .iter()
+            .filter(|f| self.running != Some(f.saved.id) && !self.queue.contains(&f.saved.id))
             .filter_map(|f| match self.decision(f, now, clock) {
                 Decision::At(t) => Some(t),
                 Decision::RunNow => Some(now),
@@ -1169,5 +1171,26 @@ mod tests {
             back.folder_of(VolumeId(NETWORK_VOLUME_FIRST + 2)),
             Some(new)
         );
+    }
+
+    #[test]
+    fn a_folder_being_walked_or_queued_sets_no_wake() {
+        let clock = FakeClock::new(at(0, 10), DUBAI);
+        let mut folders = NetworkFolders::new();
+        let a = folders.add(spec(media(), "Films")).unwrap();
+        let b = folders.add(spec(media(), "Shows")).unwrap();
+        folders.share_mounted("nas.local/media", Path::new("/Volumes/Media"));
+        // Both never scanned: one walks, the other waits its turn.
+        let started = scans(&folders.poll(&clock));
+        assert_eq!(started.len(), 1);
+        assert_eq!(folders.state(b), Some(FolderState::Queued));
+        // The caller sleeps until the walk ends, not "now" again and again.
+        assert_eq!(folders.next_wake(&clock), None);
+        let done = folders.scan_finished(a, at(0, 10), at(0, 10), 5);
+        assert!(done.is_empty());
+        assert_eq!(scans(&folders.poll(&clock)).len(), 1);
+        folders.scan_finished(b, at(0, 10), at(0, 10), 5);
+        // Both scanned: the next wake is the next 04:00.
+        assert_eq!(folders.next_wake(&clock), Some(at(1, 4)));
     }
 }

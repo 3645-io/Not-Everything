@@ -316,6 +316,9 @@ impl StoreReader {
                 priority: None,
                 orders_pending: false,
                 rules: Arc::default(),
+                // No network folder is shown: the command line doesn't know
+                // which shares are mounted.
+                shown_network: Arc::default(),
             },
             mapped,
             utc_offset: None,

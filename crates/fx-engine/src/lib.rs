@@ -100,6 +100,21 @@
 //! is where other jobs that are not source changes plug in (see the
 //! `commands` module).
 //!
+//! Network folders (runs 6.1 and 6.2, [`Engine::start_network_folders`]):
+//! folders on network shares the user adds are indexed from their
+//! listings, never watched. A thread of their own polls the mount table,
+//! runs each folder's schedule ([`schedule`], [`network_jobs`]) and walks
+//! one folder at a time with [`fx_fs::network::walk_with`] under a
+//! watchdog, so a share that stops answering never holds up the writer or
+//! a search. The walk's chunks reach the writer through the command
+//! queue: the old entries stay searchable until the walk finishes, and
+//! only then is what it didn't list removed. A share that is away or not
+//! answering has its folders' entries hidden from searches, kept in the
+//! index, and shown again when it is back, with no rescan unless one is
+//! due. The folder rules apply inside shares. The writer never stats a
+//! path on a share, and the disk's change batches and rescans never
+//! remove a network folder's entries.
+//!
 //! Read-only access (for the command line): [`StoreReader::open`] loads a
 //! checkpoint without a change source, threads or any write to the store,
 //! and [`StoreReader::search`] answers queries over it with the same query
@@ -114,6 +129,7 @@ mod commands;
 mod config;
 mod health;
 mod memory;
+mod network;
 pub mod network_jobs;
 mod paths;
 mod priority;
@@ -147,6 +163,7 @@ pub use config::{
 pub use fx_query::QueryOptions;
 pub use health::EngineHealth;
 pub use memory::MemoryReport;
+pub use network::{NetworkError, NetworkSetup};
 pub use query::{Page, Positions};
 pub use reader::{ReadError, ReadOptions, ReadPage, SearchError, StoreReader};
 pub use rules::RulesProgress;
@@ -206,6 +223,8 @@ pub struct Engine {
     drop_cache: AtomicBool,
     query_generation: fx_query::Generation,
     utc_offset: Option<i32>,
+    /// The network folders' thread, once started (runs 6.1 and 6.2).
+    network: Mutex<network::NetworkSlot>,
 }
 
 impl Engine {
@@ -351,6 +370,8 @@ impl Engine {
         // first thing, in place (a full rescan applies them anyway).
         let rules_differ = !full_rescan && !applied.rules.same_as(config.folder_rules());
         let record = Arc::new(applied);
+        // Changes of folder rules, from the writer to the network thread.
+        let rules_back = writer::RulesBackQueue::default();
         let shared = Arc::new(Shared {
             current: ArcSwap::from_pointee(EngineSnapshot {
                 index: snap,
@@ -361,6 +382,8 @@ impl Engine {
                 priority: group.clone(),
                 orders_pending: false,
                 rules: Arc::clone(&record),
+                // No network folder is shown until they are started.
+                shown_network: Arc::default(),
             }),
             subscribers: Mutex::new(Vec::new()),
             // Catching up with a startup rescan counts as recovering.
@@ -413,6 +436,7 @@ impl Engine {
                 record_stale: false,
                 diff_pending: rules_differ,
             },
+            network: writer::NetworkIndex::new(Arc::clone(&rules_back)),
         };
         let handle = thread::Builder::new()
             .name("fx-engine-writer".into())
@@ -428,6 +452,7 @@ impl Engine {
             drop_cache: AtomicBool::new(false),
             query_generation: fx_query::Generation::new(),
             utc_offset: config.utc_offset(),
+            network: Mutex::new(network::NetworkSlot::new(config.root(), rules_back)),
         };
         if engine.shared.checkpoints.enabled() {
             let shared = Arc::clone(&engine.shared);
@@ -872,6 +897,7 @@ impl Engine {
     }
 
     fn stop(&mut self) -> Option<JoinHandle<()>> {
+        self.stop_network();
         self.shared.stop.store(true, Ordering::Release);
         self.wake();
         self.writer.take()
