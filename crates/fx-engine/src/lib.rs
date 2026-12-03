@@ -402,7 +402,7 @@ impl Engine {
                 saved,
             ),
             commands: CommandQueue::default(),
-            rules_progress: ProgressState::new(),
+            rules_progress: ProgressState::new(rules_differ),
         });
         let writer = Writer {
             index,
@@ -435,6 +435,7 @@ impl Engine {
                 published: record,
                 record_stale: false,
                 diff_pending: rules_differ,
+                rescan_from: None,
             },
             network: writer::NetworkIndex::new(Arc::clone(&rules_back)),
         };
@@ -754,19 +755,28 @@ impl Engine {
     ///   checkpoint, which is requested once they are applied.
     ///
     /// [`rules_progress`](Self::rules_progress) and
-    /// [`subscribe_rules`](Self::subscribe_rules) report the work, and
-    /// [`EngineSnapshot::folder_rules`] the rules the published index
-    /// follows. Rules given again before the writer took the previous ones
-    /// replace them.
+    /// [`subscribe_rules`](Self::subscribe_rules) report the work: from
+    /// `Applying`, reported before this returns, to `Done` once the index
+    /// follows these rules. [`EngineSnapshot::folder_rules`] gives the
+    /// rules the published index follows. Rules given again before the
+    /// writer took the previous ones replace them; rules given while it
+    /// applies the previous ones are applied next, with no `Done` between.
     ///
     /// Errors: the rules don't compile ([`ExclusionError`], such as an
     /// invalid pattern; [`fx_fs::parse_pattern`] checks one pattern as it
     /// is typed). Nothing changes then.
     pub fn set_folder_rules(&self, rules: FolderRules) -> Result<(), ExclusionError> {
         let compiled = Arc::new(rules.compile()?);
-        self.shared
-            .commands
-            .push(Command::ApplyRules { rules, compiled });
+        let shared = &self.shared;
+        // Queued and reported together: the writer reports the previous
+        // rules done only when no newer rules are queued, so `Applying`
+        // holds from here until these are applied.
+        shared.rules_progress.update(|| {
+            shared
+                .commands
+                .push(Command::ApplyRules { rules, compiled });
+            Some(RulesProgress::Applying)
+        });
         self.wake();
         Ok(())
     }
@@ -783,7 +793,8 @@ impl Engine {
 
     /// Where the latest change of folder rules stands
     /// ([`set_folder_rules`](Self::set_folder_rules)): `Done` once the
-    /// index follows the rules in effect.
+    /// index follows the rules in effect. A launch with other rules than
+    /// the store was saved with starts at `Applying`.
     pub fn rules_progress(&self) -> RulesProgress {
         self.shared.rules_progress.get()
     }

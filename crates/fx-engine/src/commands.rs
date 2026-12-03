@@ -19,11 +19,13 @@
 //!    its rules there);
 //! 2. say in [`CommandQueue::take`] whether a later command replaces an
 //!    earlier one (only the latest rules count) or each one runs;
-//! 3. handle it in `Writer::run_command`. A long job should do one chunk
-//!    and queue the next ([`CommandQueue::push`] from the writer is fine),
-//!    so change batches and other commands keep being served between
-//!    chunks; whatever it changes in the index is published by the commit
-//!    that follows.
+//! 3. handle it in `Writer::run_commands`. A long job should do one chunk
+//!    and queue the next ([`CommandQueue::push`] from the writer is fine):
+//!    before a command queued meanwhile runs, the writer applies the
+//!    changes the source already holds, without waiting for more, or runs
+//!    a due recovery step (`Writer::serve_between_chunks`), and other
+//!    commands take their turn in the queue. Whatever a chunk changes in
+//!    the index is published by the commit that follows it.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -64,6 +66,13 @@ impl CommandQueue {
     /// Whether nothing is queued.
     pub(crate) fn is_empty(&self) -> bool {
         self.lock().is_empty()
+    }
+
+    /// Whether new folder rules wait in the queue.
+    pub(crate) fn has_rules(&self) -> bool {
+        self.lock()
+            .iter()
+            .any(|c| matches!(c, Command::ApplyRules { .. }))
     }
 
     /// Takes every queued command, in order. Only the last
@@ -120,5 +129,17 @@ mod tests {
             })
             .collect();
         assert_eq!(shape, ["rescan /x", "rules b", "rescan /y"]);
+    }
+
+    #[test]
+    fn has_rules_sees_only_queued_rules() {
+        let q = CommandQueue::default();
+        assert!(!q.has_rules());
+        q.push(Command::RescanPath("/x".into()));
+        assert!(!q.has_rules());
+        q.push(rules("a"));
+        assert!(q.has_rules());
+        q.take();
+        assert!(!q.has_rules());
     }
 }

@@ -257,12 +257,15 @@ pub enum RulesProgress {
         items: usize,
     },
     /// Scanning what the new rules bring back: `done` of `total` folders
-    /// and files ("Adding folders back…").
+    /// and files, which have brought `items` entries back so far
+    /// ("Searching 1,204 items again…"). Published with `Done`.
     AddingBack {
-        /// Scanned so far.
+        /// Folders and files scanned so far.
         done: usize,
-        /// To scan.
+        /// Folders and files to scan.
         total: usize,
+        /// Entries the scanned ones brought back.
+        items: usize,
     },
 }
 
@@ -273,11 +276,17 @@ pub(crate) struct ProgressState {
 }
 
 impl ProgressState {
-    pub(crate) fn new() -> ProgressState {
+    /// Starts at `Done`, or at `Applying` when the writer starts by
+    /// applying other rules than the index follows (`applying`).
+    pub(crate) fn new(applying: bool) -> ProgressState {
         ProgressState {
-            current: Mutex::new(RulesProgress::Done {
-                removed: 0,
-                added: 0,
+            current: Mutex::new(if applying {
+                RulesProgress::Applying
+            } else {
+                RulesProgress::Done {
+                    removed: 0,
+                    added: 0,
+                }
             }),
             subscribers: Mutex::new(Vec::new()),
         }
@@ -292,10 +301,20 @@ impl ProgressState {
 
     /// Reports `progress` to every subscriber.
     pub(crate) fn set(&self, progress: RulesProgress) {
+        self.update(|| Some(progress));
+    }
+
+    /// Reports what `decide` returns, if anything. `decide` runs under the
+    /// lock that orders the reports, so no other report comes between the
+    /// decision and its report.
+    pub(crate) fn update(&self, decide: impl FnOnce() -> Option<RulesProgress>) {
         let mut current = self
             .current
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(progress) = decide() else {
+            return;
+        };
         *current = progress.clone();
         // Sent while `current` is held, so subscribers see reports in order.
         let mut subs = self

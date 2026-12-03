@@ -154,6 +154,9 @@ pub(crate) struct RulesState {
     /// The index follows other rules than `rules`: apply the difference
     /// before reading the source.
     pub(crate) diff_pending: bool,
+    /// Rules are applied by a full rescan that has not succeeded yet: the
+    /// live entries before it, for the `Done` report it makes.
+    pub(crate) rescan_from: Option<usize>,
 }
 
 impl RulesState {
@@ -278,17 +281,22 @@ where
             let Some(changes) = self.collect() else {
                 continue;
             };
-            // The cursor covers every batch collected so far; it is published
-            // with (never before) the snapshot that applies them.
-            let cursor = self.source.cursor();
-            if self.process(changes) {
-                self.commit(Some(cursor));
-            } else {
-                // A full rescan failed and will be retried: the published
-                // index does not cover the new cursor yet.
-                let old = self.published_cursor();
-                self.commit(old);
-            }
+            self.apply_batch(changes);
+        }
+    }
+
+    /// Applies a batch of changes from the source and publishes it.
+    fn apply_batch(&mut self, changes: Vec<Change>) {
+        // The cursor covers every batch collected so far; it is published
+        // with (never before) the snapshot that applies them.
+        let cursor = self.source.cursor();
+        if self.process(changes) {
+            self.commit(Some(cursor));
+        } else {
+            // A full rescan failed and will be retried: the published
+            // index does not cover the new cursor yet.
+            let old = self.published_cursor();
+            self.commit(old);
         }
     }
 
@@ -442,6 +450,7 @@ where
             // Save a full rescan at once: it is the costliest state to
             // rebuild, and a busy volume may not go idle for a long time.
             self.shared.checkpoints.request();
+            self.rules_rescanned();
         } else {
             self.schedule_rescan_retry();
         }
@@ -497,6 +506,36 @@ where
         if network {
             self.commit_between_batches();
         }
+        if !self.shared.commands.is_empty() {
+            self.serve_between_chunks();
+        }
+    }
+
+    /// Commands were queued while the writer ran the others, such as a
+    /// job's next chunk (see `crate::commands`): before they run, a due
+    /// recovery step runs, or else the changes the source already holds
+    /// are applied, without waiting for more. A long job holds up neither.
+    fn serve_between_chunks(&mut self) {
+        if self.recovery.phase != Phase::Idle {
+            if Instant::now() >= self.recovery.next_attempt {
+                self.recover_step();
+            }
+            return;
+        }
+        if self.shared.paused.load(Ordering::Acquire) {
+            return;
+        }
+        match self.source.next_batch(Instant::now()) {
+            Ok(changes) => {
+                self.recovery.errors = 0;
+                if !changes.is_empty() {
+                    self.apply_batch(changes);
+                }
+            }
+            Err(_) => {
+                self.source_error();
+            }
+        }
     }
 
     /// Publishes what a command changed: with the cursor already published,
@@ -525,10 +564,7 @@ where
                 self.rules.record_stale = true;
                 self.commit_between_batches();
             }
-            report(RulesProgress::Done {
-                removed: 0,
-                added: 0,
-            });
+            self.rules_done(0, 0);
             return;
         }
         report(RulesProgress::Applying);
@@ -602,6 +638,7 @@ where
             report(RulesProgress::AddingBack {
                 done,
                 total: back.len(),
+                items: self.index.live_count().saturating_sub(before),
             });
             self.add_back(path, *is_dir, &mut deferred);
         }
@@ -616,21 +653,38 @@ where
         // Only a walk of a share brings back what the rules no longer
         // leave out there (runs 6.1 and 6.2).
         self.network.rules_changed(Some(diff));
-        report(RulesProgress::Done { removed, added });
+        self.rules_done(removed, added);
     }
 
     /// Applies the rules in effect with a full rescan, which walks with
-    /// them and lists what their patterns prune.
+    /// them and lists what their patterns prune. The rescan reports `Done`
+    /// once it succeeds (`rules_rescanned`); a failed one is retried.
     fn apply_rules_by_rescan(&mut self) {
-        let before = self.index.live_count();
+        if self.rules.rescan_from.is_none() {
+            self.rules.rescan_from = Some(self.index.live_count());
+        }
         self.full_rescan_pending = true;
         self.try_rescan();
-        let after = self.index.live_count();
-        self.shared.checkpoints.request();
-        self.network.rules_changed(None);
-        self.shared.rules_progress.set(RulesProgress::Done {
-            removed: before.saturating_sub(after),
-            added: after.saturating_sub(before),
+    }
+
+    /// A full rescan succeeded: if it was applying rules, they are done.
+    fn rules_rescanned(&mut self) {
+        if let Some(before) = self.rules.rescan_from.take() {
+            let after = self.index.live_count();
+            // The shares are walked again with the new rules (runs 6.1
+            // and 6.2).
+            self.network.rules_changed(None);
+            self.rules_done(before.saturating_sub(after), after.saturating_sub(before));
+        }
+    }
+
+    /// Reports that the index follows the rules in effect, unless newer
+    /// rules wait in the queue: then the report stays at the `Applying`
+    /// that `Engine::set_folder_rules` made, so no `Done` comes between.
+    fn rules_done(&self, removed: usize, added: usize) {
+        let shared = &self.shared;
+        shared.rules_progress.update(|| {
+            (!shared.commands.has_rules()).then_some(RulesProgress::Done { removed, added })
         });
     }
 
@@ -1814,7 +1868,7 @@ mod tests {
             stop: AtomicBool::new(false),
             checkpoints: Checkpoints::new(None, None, Duration::from_secs(60), None),
             commands: crate::commands::CommandQueue::default(),
-            rules_progress: crate::rules::ProgressState::new(),
+            rules_progress: crate::rules::ProgressState::new(false),
         })
     }
 

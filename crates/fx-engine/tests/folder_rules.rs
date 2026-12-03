@@ -13,7 +13,9 @@
 //! - `Engine::rescan_path(&self, path)`: the writer re-reads one folder;
 //! - `Engine::rules_progress()` and `Engine::subscribe_rules()`:
 //!   `RulesProgress::{Applying, LeavingOut { items }, AddingBack { done,
-//!   total }, Done { removed, added }}`;
+//!   total, items }, Done { removed, added }}`, `Applying` from the moment
+//!   `set_folder_rules` returns (or the engine launches with other rules
+//!   than the store's) until `Done` for the latest rules;
 //! - `EngineSnapshot::folder_rules()`: the rules the published index
 //!   follows, saved with the store and compared at the next launch.
 
@@ -24,7 +26,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -62,6 +64,57 @@ impl Counting {
         let mut walks = std::mem::take(&mut *self.walks.lock().unwrap());
         walks.sort();
         walks
+    }
+}
+
+/// The fake tree, stopping in every walk of `folder` until the test lets
+/// it go ([`Gate`]), so the test can look at the engine meanwhile.
+struct Gated {
+    tree: FakeTree,
+    folder: PathBuf,
+    reached: Mutex<Sender<()>>,
+    release: Mutex<Receiver<()>>,
+}
+
+/// The test's end of a [`Gated`] scanner. Dropping it lets every walk go.
+struct Gate {
+    reached: Receiver<()>,
+    release: Sender<()>,
+}
+
+impl Gate {
+    /// Waits until the writer is inside the walk of the gated folder.
+    fn wait_reached(&self) {
+        self.reached
+            .recv_timeout(WAIT)
+            .expect("the writer walks the gated folder");
+    }
+
+    /// Lets the walk the writer is in go on.
+    fn release(&self) {
+        let _ = self.release.send(());
+    }
+}
+
+fn gated(tree: &FakeTree, folder: &str) -> (Gated, Gate) {
+    let (reached_tx, reached) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let scanner = Gated {
+        tree: tree.clone(),
+        folder: PathBuf::from(folder),
+        reached: Mutex::new(reached_tx),
+        release: Mutex::new(release_rx),
+    };
+    (scanner, Gate { reached, release })
+}
+
+impl VolumeEnumerator for Gated {
+    fn enumerate(&self, root: &Path, sink: &mut dyn FnMut(Entry)) -> io::Result<()> {
+        if root == self.folder {
+            let _ = self.reached.lock().unwrap().send(());
+            let _ = self.release.lock().unwrap().recv_timeout(WAIT);
+        }
+        self.tree.enumerate(root, sink)
     }
 }
 
@@ -316,10 +369,21 @@ fn removing_a_pattern_rescans_only_the_folders_it_pruned() {
         ]
     );
     let seen = until_done(&progress);
-    assert!(
-        seen.contains(&RulesProgress::AddingBack { done: 0, total: 2 }),
-        "{seen:?}"
-    );
+    // The items found so far, after each folder: `a`'s holds three.
+    for report in [
+        RulesProgress::AddingBack {
+            done: 0,
+            total: 2,
+            items: 0,
+        },
+        RulesProgress::AddingBack {
+            done: 1,
+            total: 2,
+            items: 3,
+        },
+    ] {
+        assert!(seen.contains(&report), "{seen:?}");
+    }
     assert_eq!(
         seen.last(),
         Some(&RulesProgress::Done {
@@ -416,6 +480,124 @@ fn a_full_rescan_keeps_to_the_rules() {
     thread_wait();
     wait_for_entries(&engine, &want, "the same entries after a full rescan");
     assert_orders_match(&engine.snapshot());
+}
+
+#[test]
+fn a_change_of_rules_reports_applying_at_once_and_done_only_for_the_latest() {
+    let tree = sample_tree();
+    let source = FakeSource::new(StartOutcome::Resumed);
+    let (scanner, gate) = gated(&tree, "/vol/Library");
+    let engine = Engine::start(
+        Index::new(),
+        config().with_folder_rules(rules(&["/vol/Library"], &[], &[])),
+        source.clone(),
+        tree.clone(),
+        scanner,
+    )
+    .expect("engine starts");
+    let without = expected(&tree, |r| !under(r, "Library"));
+    wait_for_entries(&engine, &without, "the first scan without Library");
+    let progress = engine.subscribe_rules();
+
+    // Reported before `set_folder_rules` returns, not when the writer
+    // takes the rules.
+    engine
+        .set_folder_rules(FolderRules::default())
+        .expect("valid rules");
+    let now = engine.rules_progress();
+    assert!(!matches!(now, RulesProgress::Done { .. }), "{now:?}");
+
+    // The writer walks `Library` back in; newer rules come meanwhile.
+    gate.wait_reached();
+    assert_eq!(
+        engine.rules_progress(),
+        RulesProgress::AddingBack {
+            done: 0,
+            total: 1,
+            items: 0
+        }
+    );
+    let latest = rules(&[], &[], &["*.plist"]);
+    engine
+        .set_folder_rules(latest.clone())
+        .expect("valid rules");
+    assert_eq!(engine.rules_progress(), RulesProgress::Applying);
+    gate.release();
+
+    // No `Done` for the rules the newer ones replaced.
+    let seen = until_done(&progress);
+    assert!(
+        seen.contains(&RulesProgress::AddingBack {
+            done: 0,
+            total: 1,
+            items: 0
+        }),
+        "{seen:?}"
+    );
+    assert_eq!(
+        seen.last(),
+        Some(&RulesProgress::Done {
+            removed: 1,
+            added: 0
+        }),
+        "{seen:?}"
+    );
+    let want = expected(&tree, |r| !r.ends_with(".plist"));
+    wait_for_entries(&engine, &want, "the latest rules applied");
+    let snap = wait_for(&engine, "the latest rules published", |s| {
+        s.folder_rules().same_as(&latest)
+    });
+    assert_orders_match(&snap);
+}
+
+#[test]
+fn a_launch_with_other_rules_reports_applying_until_they_are_applied() {
+    let dir = TempDir::new("launch-progress");
+    let store = dir.store();
+    let tree = sample_tree();
+    let left_out = rules(&["/vol/Library"], &[], &[]);
+    {
+        let source = FakeSource::new(StartOutcome::Resumed);
+        let engine = Engine::open(
+            store_config(&store).with_folder_rules(left_out.clone()),
+            source,
+            tree.clone(),
+            tree.clone(),
+        )
+        .expect("engine opens");
+        let without = expected(&tree, |r| !under(r, "Library"));
+        wait_for_entries(&engine, &without, "the first scan");
+        wait_for(&engine, "the rules published", |s| {
+            s.folder_rules().same_as(&left_out)
+        });
+        engine.close().expect("saved");
+    }
+
+    // Without rules now: `Library` comes back, and until it has, the
+    // progress never says `Done`.
+    let (scanner, gate) = gated(&tree, "/vol/Library");
+    let source = FakeSource::new(StartOutcome::Resumed);
+    let engine =
+        Engine::open(store_config(&store), source, tree.clone(), scanner).expect("engine opens");
+    let now = engine.rules_progress();
+    assert!(!matches!(now, RulesProgress::Done { .. }), "{now:?}");
+    gate.wait_reached();
+    assert_eq!(
+        engine.rules_progress(),
+        RulesProgress::AddingBack {
+            done: 0,
+            total: 1,
+            items: 0
+        }
+    );
+    let progress = engine.subscribe_rules();
+    gate.release();
+    let added = tree.entries().len() - expected(&tree, |r| !under(r, "Library")).len();
+    assert_eq!(
+        until_done(&progress).last(),
+        Some(&RulesProgress::Done { removed: 0, added })
+    );
+    wait_for_tree(&engine, &tree, "Library back");
 }
 
 /// Lets the writer take a queued command.
@@ -519,6 +701,14 @@ fn a_relaunch_with_other_rules_applies_the_difference() {
         scanner.clone(),
     )
     .expect("engine opens");
+    assert_eq!(
+        engine.rules_progress(),
+        RulesProgress::Done {
+            removed: 0,
+            added: 0
+        },
+        "the rules the store was saved with"
+    );
     let want = expected(&tree, |r| !under(r, "b"));
     wait_for_entries(&engine, &want, "the index as saved");
     thread_wait();
