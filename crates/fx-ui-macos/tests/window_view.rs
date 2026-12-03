@@ -84,7 +84,7 @@ fn a_syntax_example_is_added_to_the_search() {
         with_example("invoice  ", "dm:thisweek"),
         "invoice dm:thisweek"
     );
-    assert_eq!(with_example("", "size:>10mb"), "size:>10mb");
+    assert_eq!(with_example("", "size:>=10mb"), "size:>=10mb");
     assert_eq!(with_example("   ", "\"tax return\""), "\"tax return\"");
 }
 
