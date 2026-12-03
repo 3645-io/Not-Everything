@@ -19,11 +19,13 @@
 //!    its rules there);
 //! 2. say in [`CommandQueue::take`] whether a later command replaces an
 //!    earlier one (only the latest rules count) or each one runs;
-//! 3. handle it in `Writer::run_command`. A long job should do one chunk
-//!    and queue the next ([`CommandQueue::push`] from the writer is fine),
-//!    so change batches and other commands keep being served between
-//!    chunks; whatever it changes in the index is published by the commit
-//!    that follows.
+//! 3. handle it in `Writer::run_commands`. A long job should do one chunk
+//!    and queue the next ([`CommandQueue::push`] from the writer is fine):
+//!    before a command queued meanwhile runs, the writer applies the
+//!    changes the source already holds, without waiting for more, or runs
+//!    a due recovery step (`Writer::serve_between_chunks`), and other
+//!    commands take their turn in the queue. Whatever a chunk changes in
+//!    the index is published by the commit that follows it.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

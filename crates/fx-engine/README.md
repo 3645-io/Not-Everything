@@ -68,9 +68,14 @@ cargo test -p fx-engine
   back with one walk along its path, dropping a pattern rescans only the
   folders it pruned, live changes a pattern matches stay out, a full
   rescan keeps to the rules, and a relaunch with other rules applies only
-  the difference while a store saved without rules loads as before.
-  `tests/macos_folder_rules.rs` (macOS only) runs the same with the real
-  scanner, path stat and FSEvents source.
+  the difference while a store saved without rules loads as before. Its
+  progress reports say `Applying` from the call (or the launch) until
+  `Done` for the latest rules, checked with an enumerator that holds the
+  writer inside a walk. `tests/macos_folder_rules.rs` (macOS only) runs
+  the same with the real scanner, path stat and FSEvents source.
+- `tests/commands.rs` covers the writer's command queue: a job that queues
+  its next chunk from the writer thread lets the changes waiting meanwhile
+  through between its chunks.
 
 fx-fs-macos is a dev-dependency under
 `[target.'cfg(target_os = "macos")'.dev-dependencies]` only; the library

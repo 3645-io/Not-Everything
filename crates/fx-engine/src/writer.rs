@@ -271,17 +271,22 @@ where
             let Some(changes) = self.collect() else {
                 continue;
             };
-            // The cursor covers every batch collected so far; it is published
-            // with (never before) the snapshot that applies them.
-            let cursor = self.source.cursor();
-            if self.process(changes) {
-                self.commit(Some(cursor));
-            } else {
-                // A full rescan failed and will be retried: the published
-                // index does not cover the new cursor yet.
-                let old = self.published_cursor();
-                self.commit(old);
-            }
+            self.apply_batch(changes);
+        }
+    }
+
+    /// Applies a batch of changes from the source and publishes it.
+    fn apply_batch(&mut self, changes: Vec<Change>) {
+        // The cursor covers every batch collected so far; it is published
+        // with (never before) the snapshot that applies them.
+        let cursor = self.source.cursor();
+        if self.process(changes) {
+            self.commit(Some(cursor));
+        } else {
+            // A full rescan failed and will be retried: the published
+            // index does not cover the new cursor yet.
+            let old = self.published_cursor();
+            self.commit(old);
         }
     }
 
@@ -479,6 +484,36 @@ where
                     self.drop_replaced_offline();
                     self.commit_between_batches();
                 }
+            }
+        }
+        if !self.shared.commands.is_empty() {
+            self.serve_between_chunks();
+        }
+    }
+
+    /// Commands were queued while the writer ran the others, such as a
+    /// job's next chunk (see `crate::commands`): before they run, a due
+    /// recovery step runs, or else the changes the source already holds
+    /// are applied, without waiting for more. A long job holds up neither.
+    fn serve_between_chunks(&mut self) {
+        if self.recovery.phase != Phase::Idle {
+            if Instant::now() >= self.recovery.next_attempt {
+                self.recover_step();
+            }
+            return;
+        }
+        if self.shared.paused.load(Ordering::Acquire) {
+            return;
+        }
+        match self.source.next_batch(Instant::now()) {
+            Ok(changes) => {
+                self.recovery.errors = 0;
+                if !changes.is_empty() {
+                    self.apply_batch(changes);
+                }
+            }
+            Err(_) => {
+                self.source_error();
             }
         }
     }
