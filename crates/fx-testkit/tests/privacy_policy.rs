@@ -31,8 +31,14 @@ use std::fs;
 /// This file spells out the patterns it looks for.
 const SELF: &str = "crates/fx-testkit/tests/privacy_policy.rs";
 
-/// The project's public contact and the noreply addresses commits use.
-const ALLOWED_EMAILS: [&str; 3] = ["ne@3645.io", "noreply@anthropic.com", "noreply@github.com"];
+/// The project's public contact, its legal contact for licences, and the
+/// noreply addresses commits use.
+const ALLOWED_EMAILS: [&str; 4] = [
+    "ne@3645.io",
+    "legal@3645.io",
+    "noreply@anthropic.com",
+    "noreply@github.com",
+];
 
 /// Domains whose addresses are never anyone's private address.
 const ALLOWED_EMAIL_DOMAINS: [&str; 2] = ["users.noreply.github.com", "example.com"];
@@ -231,7 +237,7 @@ fn tracked_files_hold_no_private_email_addresses() {
         found.is_empty(),
         "{}",
         report(
-            "email addresses other than ne@3645.io, noreply and examples",
+            "email addresses other than ne@3645.io, legal@3645.io, noreply and examples",
             &found
         )
     );
@@ -328,6 +334,7 @@ fn the_checks_find_what_they_look_for() {
         ["jo.doe@corp.co.uk"]
     );
     assert!(private_emails("ne@3645.io a@users.noreply.github.com b@example.com").is_empty());
+    assert!(private_emails("legal@3645.io").is_empty());
     assert!(private_emails("icon_128x128@2x.png").is_empty());
     assert!(private_emails("https://lore.kernel.org/x/1-jo@corp.com/").is_empty());
     assert!(private_emails("git@github.com:owner/repo.git").is_empty());
