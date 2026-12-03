@@ -288,3 +288,27 @@ fn the_folder_key_names_share_and_path() {
     };
     assert_eq!(root.label(), "Media");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mounted_shares_come_from_the_mount_table_with_their_keys() {
+    use fx_fs_macos::network::{MacShareMounts, ShareMounts};
+    use fx_fs_macos::volumes::list_mounts;
+    let shares = MacShareMounts.mounted().expect("the mount table reads");
+    let mounts = list_mounts().expect("the mount table reads");
+    // One per network mount naming a share, with the key its identity gives.
+    let expected: Vec<(String, std::path::PathBuf)> = mounts
+        .iter()
+        .filter_map(|m| m.share().map(|s| (s.key(), m.mount_point.clone())))
+        .collect();
+    let got: Vec<(String, std::path::PathBuf)> = shares
+        .iter()
+        .map(|s| (s.key.clone(), s.mount_point.clone()))
+        .collect();
+    assert_eq!(got, expected);
+    assert!(
+        shares
+            .iter()
+            .all(|s| s.mount_point.is_absolute() && !s.key.is_empty())
+    );
+}

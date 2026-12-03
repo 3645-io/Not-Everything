@@ -7,8 +7,9 @@
 //!   the entries to its sink in chunks of at most `WalkOptions::chunk`.
 //!   Entries directly in the folder hang off `WalkRoot::key`; every key
 //!   is on `WalkRoot::volume` when given.
-//! - Every read runs on one reader thread, not the caller's, at the
-//!   background quality-of-service class on macOS.
+//! - Every read runs on one reader thread, not the caller's, set up by the
+//!   reader before its first read (`DirReader::prepare_thread`; the double
+//!   uses `BulkReader`'s, the background quality-of-service class).
 //! - Every read runs under a watchdog: a read that takes longer than
 //!   `WalkOptions::read_timeout` ends the walk as `WalkEnd::NotAnswering`
 //!   within the limit, whatever the reader does; the walk never ends as
@@ -18,6 +19,9 @@
 //!   finished; a folder that can't be read while the share answers is
 //!   reported in `WalkChunk::unread`, and the walk goes on.
 //! - The cancel flag stops a walk (`WalkEnd::Stopped`), even during a read.
+//! - `walk_with` takes a filter (the folder rules inside a share): an entry
+//!   it refuses is neither handed on nor entered, so its folder is never
+//!   read.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -29,7 +33,7 @@ use std::time::{Duration, Instant};
 
 use fx_fs_macos::network::{
     DEFAULT_CHUNK, DEFAULT_READ_TIMEOUT, DirReader, ListedEntry, Listing, WalkChunk, WalkEnd,
-    WalkOptions, WalkReport, WalkRoot, walk,
+    WalkOptions, WalkReport, WalkRoot, walk, walk_with,
 };
 use fx_model::{Entry, EntryKind, FileKey, VolumeId};
 
@@ -130,6 +134,11 @@ fn listed(name: &str, kind: EntryKind, file_id: u64) -> ListedEntry {
 }
 
 impl DirReader for FakeShare {
+    fn prepare_thread(&self) {
+        #[cfg(target_os = "macos")]
+        fx_fs_macos::network::BulkReader.prepare_thread();
+    }
+
     fn list(&self, dir: &Path) -> io::Result<Listing> {
         let n = self.reads.fetch_add(1, Ordering::SeqCst);
         self.threads.lock().unwrap().push(thread::current().id());
@@ -446,4 +455,31 @@ fn a_cancelled_walk_stops_even_during_a_read() {
     assert!(matches!(report.end, WalkEnd::Stopped), "{:?}", report.end);
     assert!(started.elapsed() < Duration::from_secs(2));
     gate.open();
+}
+
+#[test]
+fn a_filter_keeps_refused_entries_out_and_never_reads_their_folders() {
+    let share = Arc::new(FakeShare::tree(3, 4));
+    let mut chunks = Vec::new();
+    let keep = |dir: &Path, e: &ListedEntry| {
+        // Leave out dir1 (a folder) and every .mkv file (a pattern).
+        !(dir == Path::new(ROOT) && e.name == "dir1") && !e.name.to_string_lossy().ends_with(".mkv")
+    };
+    let report = walk_with(
+        Arc::clone(&share) as Arc<dyn DirReader>,
+        &root(),
+        &options(Duration::from_secs(5), 100),
+        &keep,
+        &AtomicBool::new(false),
+        &mut |c| chunks.push(c),
+    );
+    assert!(matches!(report.end, WalkEnd::Finished), "{:?}", report.end);
+    let names: Vec<String> = entries(&chunks).iter().map(|e| e.name.clone()).collect();
+    assert!(!names.iter().any(|n| n == "dir1"));
+    assert!(!names.iter().any(|n| n.ends_with(".mkv")));
+    // dir0 and dir2 with their 4 files and `sub` each, plus .DS_Store.
+    assert_eq!(names.len(), 2 * 6 + 1, "{names:?}");
+    // The root, dir0, dir0/sub, dir2, dir2/sub: dir1 is never read.
+    assert_eq!(report.dirs_listed, 5);
+    assert_eq!(share.reads.load(Ordering::SeqCst), 5);
 }
