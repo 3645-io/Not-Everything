@@ -251,3 +251,37 @@ fn a_chosen_folder_is_found_on_its_share() {
     assert_eq!(share.name, "Backups");
     assert!(share_of(Path::new("/Users/me/Documents"), &mounts).is_none());
 }
+
+#[test]
+fn the_server_shows_without_its_dns_sd_service_type() {
+    use fx_ui_macos::network_folder::display_server;
+    assert_eq!(display_server("nas._smb._tcp.local"), "nas.local");
+    assert_eq!(display_server("nas._afpovertcp._tcp.local"), "nas.local");
+    assert_eq!(display_server("nas._nfs._udp.local"), "nas.local");
+    assert_eq!(display_server("My NAS._smb._tcp.local"), "My NAS.local");
+    assert_eq!(display_server("nas._smb._tcp."), "nas.");
+    for plain in [
+        "nas.local",
+        "nas",
+        "192.168.1.5",
+        "a._b.local",
+        "nas._smb._http.local",
+        "_smb._tcp.local",
+    ] {
+        assert_eq!(display_server(plain), plain, "{plain}");
+    }
+}
+
+#[test]
+fn rows_and_titles_use_the_display_server_but_the_key_keeps_the_stored_one() {
+    let f = NetworkFolder::new(
+        "nas._smb._tcp.local",
+        "TV Shows",
+        Path::new(""),
+        Path::new("/Volumes/TV Shows"),
+    );
+    assert_eq!(f.row_path(), "nas.local \u{b7} /Volumes/TV Shows");
+    assert_eq!(f.card_title(), "TV Shows on nas.local");
+    assert_eq!(f.key().server, "nas._smb._tcp.local");
+    assert_eq!(f.server, "nas._smb._tcp.local");
+}

@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use crate::folder_rules::{display_path, folder_name, inside_text};
 use crate::formats::{LocalOffset, group_thousands};
-use crate::network_folder::{NetworkFolder, NetworkKey, Schedule};
+use crate::network_folder::{NetworkFolder, NetworkKey, Schedule, display_server};
 
 // ------------------------------------------------------------------- tabs
 
@@ -624,7 +624,7 @@ pub fn network_status(
             label: "Stopped answering".to_owned(),
             caption: format!(
                 "{} stopped answering after {} items. {}",
-                folder.server,
+                display_server(&folder.server),
                 group_thousands(after_items as usize),
                 match last {
                     Some(w) => format!("Search keeps the scan from {}.", w.sentence()),
