@@ -94,14 +94,6 @@ const BOARD_LIGHTS_CENTER: f64 = 22.0;
 /// The Dock icon image size: the Dock's largest tile.
 const DOCK_IMAGE: f64 = 128.0;
 
-/// What the app registers to hear what the Settings tabs ask for.
-type Handler = Box<dyn Fn(SettingsAction)>;
-
-thread_local! {
-    static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
-    static LIVE: RefCell<SettingsLive> = RefCell::new(SettingsLive::default());
-}
-
 #[cfg(feature = "measure")]
 thread_local! {
     /// The home folder a `--settings-demo` run abbreviates, in place of the
@@ -1594,6 +1586,7 @@ impl WinController {
             return;
         };
         apply_appearance(mtm, mode);
+        super::hop::install(self);
         let app = NSApplication::sharedApplication(mtm);
         // SAFETY: the controller lives as long as the app and implements
         // `observeValueForKeyPath:ofObject:change:context:`; it is removed
@@ -1638,7 +1631,7 @@ impl WinController {
                         *h.borrow_mut() =
                             Some(std::path::PathBuf::from(crate::settings_demo::DEMO_HOME));
                     });
-                    LIVE.with(|l| *l.borrow_mut() = d.live.clone());
+                    crate::appkit::settings_hooks::set_live_for_demo(d.live.clone());
                     {
                         let mut local = ui.0.local.borrow_mut();
                         local.out_sel = d
@@ -1782,7 +1775,7 @@ impl WinController {
             login_error: r.login_error.clone(),
             access: r.access(),
             theme: Theme::for_dark(dark),
-            live: LIVE.with(|l| l.borrow().clone()),
+            live: crate::appkit::settings_hooks::live_snapshot(),
             now: now_secs(),
             home: home_folder(),
         })
@@ -1846,27 +1839,22 @@ impl WinController {
         }
     }
 
-    /// Registers what hears the Settings tabs' requests: each is sent after
-    /// the change was saved to the settings file ([`SettingsAction`]).
-    #[allow(dead_code)] // The app's glue calls it.
-    pub(crate) fn set_settings_handler(&self, handler: Handler) {
-        HANDLER.with(|h| *h.borrow_mut() = Some(handler));
-    }
-
-    /// Shows what the app reports about the index, the network folders and
-    /// the updater ([`SettingsLive`]) on the tabs.
-    #[allow(dead_code)] // The app's glue calls it.
-    pub(crate) fn publish_settings_live(&self, live: SettingsLive) {
-        LIVE.with(|l| *l.borrow_mut() = live);
-        self.refresh_settings();
+    /// Sends `action` to the hook of the feature that does the work (after
+    /// its change was saved), on the main thread. The menu-bar menu's
+    /// Rescan Network Folders sends one too.
+    pub(crate) fn settings_action(&self, action: SettingsAction) {
+        let Some(settings) = self.settings_now() else {
+            return;
+        };
+        let ctx = crate::appkit::settings_hooks::Ctx {
+            settings: &settings,
+            live: crate::appkit::settings_hooks::LivePublisher,
+        };
+        crate::appkit::settings_hooks::dispatch(action, &ctx);
     }
 
     fn emit(&self, action: SettingsAction) {
-        HANDLER.with(|h| {
-            if let Some(handler) = &*h.borrow() {
-                handler(action);
-            }
-        });
+        self.settings_action(action);
     }
 
     fn settings_handle(&self) -> Option<SettingsUi> {
@@ -2072,6 +2060,7 @@ impl WinController {
                 let key = folder.key();
                 self.change(|s| s.network_folders.retain(|f| f.key() != key));
                 ui.0.local.borrow_mut().net_sel = None;
+                self.rebuild_menu();
                 self.emit(SettingsAction::RemoveNetworkFolder(key));
             }
         }
@@ -2166,6 +2155,7 @@ impl WinController {
         });
         ui.0.local.borrow_mut().net_sel = Some(key);
         if added {
+            self.rebuild_menu();
             self.emit(SettingsAction::AddNetworkFolder(share));
         }
         self.refresh_settings();

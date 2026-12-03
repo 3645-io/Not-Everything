@@ -139,8 +139,10 @@ pub fn launch(args: AppArgs, process_start: Instant) -> Result<(), AppError> {
             let engine = open_engine(&root, scan, excluded, scope, data_folder.as_deref())
                 .map_err(|e| AppError::Engine(root.clone(), e))?;
             let title = window_title(BuildInfo::CURRENT, Showing::Root(&root), measuring);
-            let engine: Arc<dyn ResultsSource> =
-                Arc::new(EngineSource::new(Arc::new(engine), &root));
+            let engine = Arc::new(engine);
+            // Each feature's hook attaches to the engine here.
+            super::settings_hooks::start(Some(Arc::clone(&engine)));
+            let engine: Arc<dyn ResultsSource> = Arc::new(EngineSource::new(engine, &root));
             // Only a resident app sees access granted later; measurement
             // runs keep the bare engine.
             if launch_output.limited_mode && !measuring {
@@ -214,7 +216,9 @@ fn open_full_index(root: &Path, data: Option<&Path>) -> Result<Arc<dyn ResultsSo
     let scan = scan_options(&excluded, root).map_err(|e| e.to_string())?;
     let engine = open_engine(root, scan, excluded, StoreScope::Full, data)
         .map_err(|e| AppError::Engine(root.to_path_buf(), e).to_string())?;
-    Ok(Arc::new(EngineSource::new(Arc::new(engine), root)))
+    let engine = Arc::new(engine);
+    super::settings_hooks::engine_changed(&engine);
+    Ok(Arc::new(EngineSource::new(engine, root)))
 }
 
 /// The folders limited (non-FDA) mode keeps away from: the

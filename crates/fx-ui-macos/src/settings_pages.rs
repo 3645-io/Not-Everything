@@ -746,6 +746,40 @@ pub fn updates_row(
 
 // --------------------------------------------------------------- actions
 
+/// The feature that does the work behind a [`SettingsAction`]: each has its
+/// own hook file in the app (`hooks_rules.rs`, `hooks_network.rs`,
+/// `hooks_updates.rs`), so each feature branch fills in one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HookPart {
+    /// Folders and name patterns left out of search.
+    Rules,
+    /// Network folders and their rescans.
+    Network,
+    /// The updater.
+    Updates,
+}
+
+/// The part that handles `action`.
+pub fn hook_of(action: &SettingsAction) -> HookPart {
+    match action {
+        SettingsAction::LeaveOutFolders(_)
+        | SettingsAction::SearchFolderAgain(_)
+        | SettingsAction::AddBackFolders(_)
+        | SettingsAction::LeaveFolderOutAgain(_)
+        | SettingsAction::AddPattern(_)
+        | SettingsAction::RemovePattern(_)
+        | SettingsAction::AddProfile(_) => HookPart::Rules,
+        SettingsAction::AddNetworkFolder(_)
+        | SettingsAction::RemoveNetworkFolder(_)
+        | SettingsAction::SetSchedule(..)
+        | SettingsAction::RescanNow(_)
+        | SettingsAction::RescanAll => HookPart::Network,
+        SettingsAction::SetAutomaticUpdateChecks(_) | SettingsAction::CheckForUpdatesNow => {
+            HookPart::Updates
+        }
+    }
+}
+
 /// What the Settings tabs ask the app to do. Each is sent after the change
 /// was saved to the settings file, so a handler can read the new settings;
 /// the engine and updater work behind them isn't the window's.

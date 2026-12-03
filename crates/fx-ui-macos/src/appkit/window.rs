@@ -64,6 +64,7 @@ mod classes;
 mod context_menu;
 #[cfg(debug_assertions)]
 mod debug_script;
+mod hop;
 pub mod paint;
 #[cfg(feature = "measure")]
 mod probes;
@@ -78,6 +79,9 @@ mod status;
 pub mod surfaces;
 mod views;
 
+pub(crate) use hop::on_main;
+#[allow(unused_imports)] // The features' hooks call it.
+pub(crate) use hop::set_status_activity;
 pub use resident::{FullIndexSwitch, OpenFullIndex, ResidentConfig};
 
 use std::ffi::CString;

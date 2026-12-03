@@ -43,6 +43,7 @@ fn state(access: AccessState, launch_at_login: bool) -> MenuState {
         hotkey: HotkeySpec::default(),
         launch_at_login,
         access,
+        network_folders: false,
     }
 }
 
@@ -161,6 +162,7 @@ fn show_item_shows_the_summon_hotkey() {
             hotkey,
             launch_at_login: false,
             access: AccessState::Granted,
+            network_folders: false,
         });
         assert_eq!(entry(&items[2]).hotkey, Some(hotkey));
     }
@@ -209,9 +211,43 @@ fn all_lists_every_action_the_menu_uses() {
         MenuAction::ShowSettings,
         MenuAction::ToggleLaunchAtLogin,
         MenuAction::GrantFullDiskAccess,
+        MenuAction::RescanNetworkFolders,
         MenuAction::Quit,
     ] {
         assert!(MenuAction::ALL.contains(&action), "{action:?}");
+    }
+}
+
+/// Rescan Network Folders is in the menu only while there is a network
+/// folder, before the separator above Quit.
+#[test]
+fn rescan_network_folders_shows_only_with_a_network_folder() {
+    for access in ALL_ACCESS {
+        let none = build_menu(&state(access, false));
+        assert!(!actions(&none).contains(&MenuAction::RescanNetworkFolders));
+        let some = build_menu(&MenuState {
+            network_folders: true,
+            ..state(access, false)
+        });
+        let list = actions(&some);
+        assert_eq!(
+            list.iter()
+                .filter(|a| **a == MenuAction::RescanNetworkFolders)
+                .count(),
+            1
+        );
+        let at = some
+            .iter()
+            .position(|i| matches!(i, MenuItem::Action(e) if e.action == MenuAction::RescanNetworkFolders))
+            .unwrap();
+        assert!(
+            is_separator(&some[at + 1]),
+            "the separator above Quit follows"
+        );
+        assert_eq!(
+            MenuAction::RescanNetworkFolders.title(),
+            "Rescan Network Folders"
+        );
     }
 }
 

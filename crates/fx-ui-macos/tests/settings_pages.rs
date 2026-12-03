@@ -535,3 +535,41 @@ fn the_updates_card_says_what_the_board_says() {
         "Updates are signed, and checked before they install."
     );
 }
+
+/// Each action goes to the hook of the feature that does the work.
+#[test]
+fn every_action_routes_to_its_features_hook() {
+    use std::path::PathBuf;
+    let m = media();
+    let key = m.key();
+    let p = || PathBuf::from("/Users/me/x");
+    let rules = [
+        SettingsAction::LeaveOutFolders(vec![p()]),
+        SettingsAction::SearchFolderAgain(p()),
+        SettingsAction::AddBackFolders(vec![p()]),
+        SettingsAction::LeaveFolderOutAgain(p()),
+        SettingsAction::AddPattern("a/".into()),
+        SettingsAction::RemovePattern("a/".into()),
+        SettingsAction::AddProfile("Rust"),
+    ];
+    for a in &rules {
+        assert_eq!(hook_of(a), HookPart::Rules, "{a:?}");
+    }
+    let network = [
+        SettingsAction::AddNetworkFolder(m.clone()),
+        SettingsAction::RemoveNetworkFolder(key.clone()),
+        SettingsAction::SetSchedule(key.clone(), Schedule::Manual),
+        SettingsAction::RescanNow(key),
+        SettingsAction::RescanAll,
+    ];
+    for a in &network {
+        assert_eq!(hook_of(a), HookPart::Network, "{a:?}");
+    }
+    let updates = [
+        SettingsAction::SetAutomaticUpdateChecks(true),
+        SettingsAction::CheckForUpdatesNow,
+    ];
+    for a in &updates {
+        assert_eq!(hook_of(a), HookPart::Updates, "{a:?}");
+    }
+}
