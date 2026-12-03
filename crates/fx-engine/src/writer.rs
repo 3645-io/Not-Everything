@@ -505,6 +505,11 @@ where
         }
         if network {
             self.commit_between_batches();
+            if std::mem::take(&mut self.network.walk_done) {
+                // Saved at once, so a crash doesn't cost the next launch
+                // a walk of the share.
+                self.shared.checkpoints.request();
+            }
         }
         if !self.shared.commands.is_empty() {
             self.serve_between_chunks();

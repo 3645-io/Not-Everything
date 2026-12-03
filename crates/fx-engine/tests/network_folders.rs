@@ -725,6 +725,10 @@ fn folders_are_saved_beside_the_store_and_restored_from_there() {
     engine
         .start_network_folders(setup(&share, &mounts, &clock, Duration::from_secs(10)))
         .expect("started");
+    // The first scan's save is done before the walk.
+    wait_until("the first scan saved", || store.exists());
+    std::thread::sleep(Duration::from_millis(1_100));
+    let walked_at = std::time::SystemTime::now();
     let id = engine.add_network_folder(Path::new(MOUNT)).expect("added");
     engine.set_network_schedule(id, Schedule::every(6));
     wait_until("scanned", || {
@@ -739,7 +743,13 @@ fn folders_are_saved_beside_the_store_and_restored_from_there() {
             String::from_utf8_lossy(&b).contains("every:6") && b.ends_with(b"\t12\n")
         })
     });
-    engine.shutdown();
+    // The walk is saved in the store at once: no quit save needed.
+    wait_until("the walk saved in the store", || {
+        std::fs::metadata(&store)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t > walked_at)
+    });
+    drop(engine);
 
     // The next launch: the same folder, volume, schedule and last scan,
     // shown from the store with no walk.

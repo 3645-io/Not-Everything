@@ -126,6 +126,9 @@ pub(crate) struct NetworkIndex {
     pub(crate) shown: Arc<Vec<u32>>,
     /// `shown` changed since the last publish.
     pub(crate) shown_stale: bool,
+    /// A walk finished since the last publish: the store is saved after
+    /// it, as a walk of a share is costly to repeat.
+    pub(crate) walk_done: bool,
     /// Where network folders' first entries sit: the folder the share is
     /// mounted in, and the mount point's name.
     tops: Vec<(PathBuf, String)>,
@@ -317,6 +320,7 @@ where
                 self.remove_now(id);
             }
         }
+        self.network.walk_done = true;
     }
 
     /// Removes the entries on `volume`, deepest first, keeping a folder
