@@ -293,8 +293,8 @@ fn set_background_class() {
     }
 }
 
-/// The index entry for `e`, listed in the folder keyed `parent` on device
-/// `dev`.
+/// The index entry for `e`, listed in the folder keyed `parent`, keyed on
+/// `volume`.
 fn to_entry(e: &ListedEntry, parent: FileKey, volume: VolumeId) -> Entry {
     let name = e.name.to_string_lossy().into_owned();
     let mut flags = EntryFlags::empty();
