@@ -255,12 +255,16 @@ impl NetworkFolder {
 
     /// The list row's second line: "nas.local · /Volumes/Media".
     pub fn row_path(&self) -> String {
-        format!("{} \u{b7} {}", self.server, self.mount_path.display())
+        format!(
+            "{} \u{b7} {}",
+            display_server(&self.server),
+            self.mount_path.display()
+        )
     }
 
     /// The selected folder's card title: "Media on nas.local".
     pub fn card_title(&self) -> String {
-        format!("{} on {}", self.name, self.server)
+        format!("{} on {}", self.name, display_server(&self.server))
     }
 
     /// The folder as a settings-file value.
@@ -298,6 +302,31 @@ impl NetworkFolder {
             schedule: Schedule::parse(schedule).unwrap_or_default(),
         })
     }
+}
+
+/// The server as the tabs show it: without the DNS-SD service type Bonjour
+/// puts in a name (`nas._smb._tcp.local` shows as `nas.local`). A label
+/// pair `._<service>._tcp` or `._<service>._udp` before the rest is dropped;
+/// any other name is shown as it is. Only the display changes: the stored
+/// server, and so the folder's key, stay as they were.
+pub fn display_server(server: &str) -> String {
+    for protocol in ["._tcp", "._udp"] {
+        let Some(at) = server.find(protocol) else {
+            continue;
+        };
+        let rest = &server[at + protocol.len()..];
+        if !(rest.is_empty() || rest.starts_with('.')) {
+            continue;
+        }
+        let head = &server[..at];
+        if let Some(label) = head.rfind("._") {
+            let service = &head[label + 2..];
+            if label > 0 && !service.is_empty() && !service.contains('.') {
+                return format!("{}{rest}", &head[..label]);
+            }
+        }
+    }
+    server.to_owned()
 }
 
 /// Adds `folder` to `list` unless the same folder is there; `false` then.
