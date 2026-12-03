@@ -71,6 +71,8 @@ mod quick_look;
 mod resident;
 mod ribbon;
 mod settings_controls;
+mod settings_tabs;
+mod settings_widgets;
 mod settings_window;
 mod status;
 pub mod surfaces;

@@ -725,6 +725,9 @@ fn the_progress_bar_and_the_spinner() {
     assert_eq!(text.x, 222.0);
     assert_eq!(height, 18.0);
     assert_eq!(layout::PROGRESS_TOP, 10.0);
-    assert_eq!(layout::spinner(32.0, 100.0, 22.0), f(32.0, 104.0, 14.0, 14.0));
+    assert_eq!(
+        layout::spinner(32.0, 100.0, 22.0),
+        f(32.0, 104.0, 14.0, 14.0)
+    );
     assert_eq!(layout::SPINNER_TEXT_GAP, 10.0);
 }

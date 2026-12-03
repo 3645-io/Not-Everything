@@ -991,7 +991,11 @@ pub fn render_glyph(glyph: Glyph, size: f64, scale: f64) -> Pixmap {
                     .iter()
                     .map(|s| segment_distance(p, s[0], s[1]))
                     .fold(f64::INFINITY, f64::min);
-                let signed = if inside(p, &fill_segments) { edge } else { -edge };
+                let signed = if inside(p, &fill_segments) {
+                    edge
+                } else {
+                    -edge
+                };
                 cover = cover.max((0.5 + signed).clamp(0.0, 1.0));
             }
             let a = (cover * 255.0).round() as u8;
@@ -1001,6 +1005,91 @@ pub fn render_glyph(glyph: Glyph, size: f64, scale: f64) -> Pixmap {
     Pixmap {
         width: side,
         height: side,
+        data,
+    }
+}
+
+/// The spinner (`.ne-spin`): a ring `ring_width` wide in `ring`, inside a
+/// `size`-point square, with its top quarter (the `border-top-color`; the
+/// wedge between the diagonals) in `arc`, turned `angle` degrees clockwise.
+/// Premultiplied RGBA at `scale` pixels per point.
+pub fn render_spinner(
+    size: f64,
+    ring_width: f64,
+    ring: crate::theme::Rgb,
+    arc: crate::theme::Rgb,
+    angle: f64,
+    scale: f64,
+) -> Pixmap {
+    let side = (size * scale).round().max(1.0) as usize;
+    let center = side as f64 / 2.0;
+    let mid = size / 2.0 - ring_width / 2.0;
+    let turn = angle.to_radians();
+    let quarter = std::f64::consts::FRAC_PI_4;
+    let (rc, ac) = (ring.components(), arc.components());
+    let mut data = Vec::with_capacity(side * side * 4);
+    for y in 0..side {
+        for x in 0..side {
+            let dx = (x as f64 + 0.5 - center) / scale;
+            let dy = (y as f64 + 0.5 - center) / scale;
+            let d = dx.hypot(dy);
+            let cover = ((ring_width / 2.0 - (d - mid).abs()) * scale + 0.5).clamp(0.0, 1.0);
+            // The angle from the top, clockwise, less the turn, in -PI..PI.
+            let mut phi = dx.atan2(-dy) - turn;
+            phi = (phi + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            let toward_edge = d * (quarter - phi.abs()).sin();
+            let w = (0.5 + toward_edge * scale).clamp(0.0, 1.0);
+            for k in 0..3 {
+                let c = rc[k] * (1.0 - w) + ac[k] * w;
+                data.push((c * cover * 255.0).round() as u8);
+            }
+            data.push((cover * 255.0).round() as u8);
+        }
+    }
+    Pixmap {
+        width: side,
+        height: side,
+        data,
+    }
+}
+
+/// The progress bar's fill (`.progress .fill`): a pill `width` × `height`
+/// points with `linear-gradient(90deg, green-light, green, green-dark)`
+/// across its own width. Premultiplied RGBA at `scale` pixels per point.
+pub fn render_progress_fill(width: f64, height: f64, scale: f64) -> Pixmap {
+    let w = (width * scale).round().max(1.0) as usize;
+    let h = (height * scale).round().max(1.0) as usize;
+    let stops = [
+        crate::theme::Rgb(0x3fdc84).components(),
+        crate::theme::Rgb(0x18b05a).components(),
+        crate::theme::Rgb(0x0f8a45).components(),
+    ];
+    let radius = (h as f64 / 2.0).min(w as f64 / 2.0);
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            // Distance outside the pill: its end caps are circles.
+            let cx = px.clamp(radius, (w as f64 - radius).max(radius));
+            let outside = (px - cx).hypot(py - h as f64 / 2.0) - radius;
+            let cover = (0.5 - outside).clamp(0.0, 1.0);
+            let t = (px / w as f64).clamp(0.0, 1.0) * 2.0;
+            let (a, b, f) = if t < 1.0 {
+                (stops[0], stops[1], t)
+            } else {
+                (stops[1], stops[2], t - 1.0)
+            };
+            for k in 0..3 {
+                let c = a[k] * (1.0 - f) + b[k] * f;
+                data.push((c * cover * 255.0).round() as u8);
+            }
+            data.push((cover * 255.0).round() as u8);
+        }
+    }
+    Pixmap {
+        width: w,
+        height: h,
         data,
     }
 }

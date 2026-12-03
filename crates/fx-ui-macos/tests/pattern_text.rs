@@ -23,10 +23,16 @@ fn meanings_are_the_boards_words() {
         ("*.tmp", "Names ending in .tmp, anywhere"),
         ("*.log", "Names ending in .log, anywhere"),
         ("build/", "Folders named build, anywhere"),
-        ("node_modules", "Files and folders named node_modules, anywhere"),
+        (
+            "node_modules",
+            "Files and folders named node_modules, anywhere",
+        ),
         ("*.t*", "Files and folders with names like *.t*, anywhere"),
         ("tmp?/", "Folders with names like tmp?, anywhere"),
-        ("Library/Caches/", "Paths ending in Library/Caches, anywhere"),
+        (
+            "Library/Caches/",
+            "Paths ending in Library/Caches, anywhere",
+        ),
         ("logs/**/*.gz", "Paths like this, at any depth"),
         ("/Volumes/Media/Temp/", "This folder only"),
         ("/Volumes/Media/notes.txt", "This path only"),
@@ -117,7 +123,10 @@ fn the_profiles_are_the_boards_lists_and_hints() {
             "Caches, .cache",
         ]
     );
-    assert_eq!(PROFILES[5].patterns, ["@eaDir/", "#recycle/", "@Recycle/", ".snapshot/"]);
+    assert_eq!(
+        PROFILES[5].patterns,
+        ["@eaDir/", "#recycle/", "@Recycle/", ".snapshot/"]
+    );
 }
 
 #[test]

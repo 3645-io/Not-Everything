@@ -214,7 +214,12 @@ impl NetworkFolder {
     /// A folder at `mount_path` (a mounted share's path on this Mac) on
     /// `server`'s `share`, `path_in_share` inside it, on the default
     /// schedule; named after its last path part.
-    pub fn new(server: &str, share: &str, path_in_share: &Path, mount_path: &Path) -> NetworkFolder {
+    pub fn new(
+        server: &str,
+        share: &str,
+        path_in_share: &Path,
+        mount_path: &Path,
+    ) -> NetworkFolder {
         let name = path_in_share
             .file_name()
             .or_else(|| mount_path.file_name())

@@ -176,7 +176,11 @@ pub fn add_left_out(left_out: &mut Vec<PathBuf>, folder: &Path) -> bool {
 /// Removes `folder` from `left_out`, and from `back` the folders that were
 /// added back inside it and are no longer inside a left-out folder.
 /// Returns whether `folder` was in the list.
-pub fn remove_left_out(left_out: &mut Vec<PathBuf>, back: &mut Vec<PathBuf>, folder: &Path) -> bool {
+pub fn remove_left_out(
+    left_out: &mut Vec<PathBuf>,
+    back: &mut Vec<PathBuf>,
+    folder: &Path,
+) -> bool {
     let Some(at) = left_out.iter().position(|p| p == folder) else {
         return false;
     };

@@ -425,7 +425,11 @@ impl PathBuilder {
         for i in 0..pieces {
             let (a, b) = (theta1 + step * i as f64, theta1 + step * (i + 1) as f64);
             let p0 = at(a);
-            let p3 = if i + 1 == pieces { Point { x, y } } else { at(b) };
+            let p3 = if i + 1 == pieces {
+                Point { x, y }
+            } else {
+                at(b)
+            };
             let (d0, d3) = (slope(a), slope(b));
             let c1 = Point {
                 x: p0.x + alpha * d0.0,
@@ -567,8 +571,7 @@ impl<'a> SvgTokens<'a> {
     }
 
     fn skip(&mut self) {
-        while self.at < self.text.len()
-            && matches!(self.text[self.at], b' ' | b',' | b'\n' | b'\t')
+        while self.at < self.text.len() && matches!(self.text[self.at], b' ' | b',' | b'\n' | b'\t')
         {
             self.at += 1;
         }

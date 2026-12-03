@@ -157,7 +157,10 @@ fn defaults() {
     assert!(s.added_back_folders.is_empty());
     assert!(s.name_patterns.is_empty());
     assert!(s.network_folders.is_empty());
-    assert!(s.automatic_update_checks, "automatic update checks are on by default");
+    assert!(
+        s.automatic_update_checks,
+        "automatic update checks are on by default"
+    );
 }
 
 /// The release app and the Preview app (release candidates and
@@ -705,12 +708,21 @@ fn the_exclude_network_and_update_keys_are_written_one_line_each() {
     assert!(lines.contains(&"exclude_pattern=node_modules/"));
     assert!(lines.contains(&"exclude_pattern=*.tmp"));
     assert!(lines.contains(&"network_folder=nas.local|Media||/Volumes/Media|Media|daily:04:00"));
-    assert!(lines.contains(&"network_folder=nas.local|Backups|Weekly|/Volumes/Backups/Weekly|Weekly|every:6"));
+    assert!(lines.contains(
+        &"network_folder=nas.local|Backups|Weekly|/Volumes/Backups/Weekly|Weekly|every:6"
+    ));
     assert!(lines.contains(&"automatic_update_checks=false"));
-    let order: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with("left_out=")).collect();
+    let order: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with("left_out="))
+        .collect();
     assert_eq!(
         order,
-        ["left_out=/Users/me/Library/Caches", "left_out=/Volumes/Media/Archive"],
+        [
+            "left_out=/Users/me/Library/Caches",
+            "left_out=/Volumes/Media/Archive"
+        ],
         "the list keeps its order"
     );
 }
@@ -727,17 +739,26 @@ fn files_from_before_0_7_load_with_the_new_keys_at_their_defaults() {
 
 #[test]
 fn awkward_paths_and_patterns_round_trip_through_the_file() {
-    let mut s = Settings::default();
-    s.left_out_folders = vec![
-        PathBuf::from("/Users/me/Virtual Machines"),
-        PathBuf::from(" /leading and trailing "),
-        PathBuf::from("/line\nbreak=equals%percent"),
-        PathBuf::from("/Users/me/Caf\u{e9}"),
-    ];
-    s.added_back_folders = vec![PathBuf::from("/line\nbreak=equals%percent/inner")];
-    s.name_patterns = vec!["#recycle/".to_owned(), "a b*".to_owned(), "100%.tmp".to_owned()];
+    let s = Settings {
+        left_out_folders: vec![
+            PathBuf::from("/Users/me/Virtual Machines"),
+            PathBuf::from(" /leading and trailing "),
+            PathBuf::from("/line\nbreak=equals%percent"),
+            PathBuf::from("/Users/me/Caf\u{e9}"),
+        ],
+        added_back_folders: vec![PathBuf::from("/line\nbreak=equals%percent/inner")],
+        name_patterns: vec![
+            "#recycle/".to_owned(),
+            "a b*".to_owned(),
+            "100%.tmp".to_owned(),
+        ],
+        ..Settings::default()
+    };
     let text = s.to_text();
-    assert!(text.lines().all(|l| l.is_empty() || l.contains('=')), "{text}");
+    assert!(
+        text.lines().all(|l| l.is_empty() || l.contains('=')),
+        "{text}"
+    );
     assert_eq!(Settings::parse(&text), s);
 }
 

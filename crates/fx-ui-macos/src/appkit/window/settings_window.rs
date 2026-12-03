@@ -814,6 +814,7 @@ impl Ui {
                 down: self.look(down, theme, (bw, bh)),
                 focus,
                 radius: None,
+                ..PushLooks::default()
             },
         );
         self.access_button_label
@@ -929,6 +930,7 @@ impl Ui {
                     down: Look::None,
                     focus,
                     radius: Some(0.0),
+                    ..PushLooks::default()
                 },
             );
             self.reset_label
@@ -1199,6 +1201,34 @@ impl WinController {
         if let Some(Some(ui)) = self.with_resident(|r| r.settings_ui.clone()) {
             ui.0.layout_root();
         }
+    }
+
+    /// A button, row, tab or menu item of the 0.7 tabs was used (its
+    /// [`tags`](super::settings_controls::tags) tag says which). Not wired
+    /// yet: the tabs' views are built (`settings_tabs.rs`) but the window
+    /// doesn't show them.
+    pub(super) fn settings_pressed(&self, _tag: isize) {}
+
+    /// A character was typed in a field of the 0.7 tabs (its tag says which).
+    pub(super) fn settings_text_changed(&self, _tag: isize) {}
+
+    /// Editing of a field of the 0.7 tabs ended.
+    pub(super) fn settings_text_ended(&self, _tag: isize) {}
+
+    /// The automatic update checks switch was set to `on`.
+    pub(super) fn auto_updates_changed(&self, _on: bool) {}
+
+    /// Folders were dropped on list `list` of the Exclude tab.
+    pub(super) fn settings_dropped(&self, _list: isize, _folders: Vec<std::path::PathBuf>) {}
+
+    /// Command-`digit` was pressed: whether it chose a tab.
+    pub(super) fn settings_tab_digit(&self, _digit: char) -> bool {
+        false
+    }
+
+    /// Left or Right was pressed: whether it moved between tabs.
+    pub(super) fn settings_tab_arrow(&self, _left: bool) -> bool {
+        false
     }
 
     /// The Launch at Login switch was set to `on`: registers or

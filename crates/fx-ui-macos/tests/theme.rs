@@ -527,7 +527,10 @@ fn the_0_7_settings_tabs_metrics() {
         (ADD_TOP, ADD_GAP, FIELD_HEIGHT, FIELD_PADDING_X),
         (12.0, 8.0, 36.0, 12.0)
     );
-    assert_eq!((TIME_PADDING_X, TIME_WIDTH, HELP_SIZE, DRAFT_TOP), (10.0, 76.0, 28.0, 6.0));
+    assert_eq!(
+        (TIME_PADDING_X, TIME_WIDTH, HELP_SIZE, DRAFT_TOP),
+        (10.0, 76.0, 28.0, 6.0)
+    );
     assert_eq!(
         (POPUP_CHEVRON, POPUP_GAP, POPUP_PADDING_RIGHT),
         (14.0, 6.0, 10.0)
@@ -535,7 +538,12 @@ fn the_0_7_settings_tabs_metrics() {
     assert_eq!(SPINNER, (14.0, 2.0));
     assert_eq!(LIST_SIDE_GAP, 8.0);
     assert_eq!(
-        (POPOVER_WIDTH, POPOVER_PADDING, POPOVER_TITLE_GAP, POPOVER_GAP),
+        (
+            POPOVER_WIDTH,
+            POPOVER_PADDING,
+            POPOVER_TITLE_GAP,
+            POPOVER_GAP
+        ),
         (400.0, [14.0, 16.0], 10.0, [8.0, 12.0])
     );
 }

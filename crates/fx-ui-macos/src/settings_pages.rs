@@ -121,8 +121,7 @@ pub const FOLDERS_TITLE: &str = "Folders";
 /// The first list's name.
 pub const LEFT_OUT_LABEL: &str = "Leave out these folders";
 /// The first list's caption.
-pub const LEFT_OUT_CAPTION: &str =
-    "Every disk and network folder is searched. Folders in this list are left out, with everything inside.";
+pub const LEFT_OUT_CAPTION: &str = "Every disk and network folder is searched. Folders in this list are left out, with everything inside.";
 /// The first list when it is empty.
 pub const LEFT_OUT_EMPTY: &str = "No folders are left out.";
 /// The first list's accessibility label.
@@ -136,8 +135,7 @@ pub const LEFT_OUT_BAR_LABEL: &str = "Edit the folders left out";
 /// The second list's name.
 pub const ADDED_BACK_LABEL: &str = "Add back folders inside them";
 /// The second list's caption.
-pub const ADDED_BACK_CAPTION: &str =
-    "Searched again, even though a folder above them is left out.";
+pub const ADDED_BACK_CAPTION: &str = "Searched again, even though a folder above them is left out.";
 /// The second list when it is empty.
 pub const ADDED_BACK_EMPTY: &str = "No folders are added back.";
 /// The second list's accessibility label.
@@ -186,12 +184,24 @@ pub const SYNTAX_TITLE: &str = "Pattern syntax";
 
 /// The syntax popover's rows: an example and what it means.
 pub const SYNTAX_ROWS: [(&str, &str); 6] = [
-    ("node_modules", "A file or folder with this name, in any folder."),
+    (
+        "node_modules",
+        "A file or folder with this name, in any folder.",
+    ),
     ("build/", "Ending in / matches folders only."),
-    ("*.log", "* matches any characters in a name, ? one character."),
-    ("Library/Caches/", "A / inside matches that path, in any folder."),
+    (
+        "*.log",
+        "* matches any characters in a name, ? one character.",
+    ),
+    (
+        "Library/Caches/",
+        "A / inside matches that path, in any folder.",
+    ),
     ("logs/**/*.gz", "** matches any number of folders."),
-    ("/Volumes/Media/Temp/", "Starting with / matches one place only."),
+    (
+        "/Volumes/Media/Temp/",
+        "Starting with / matches one place only.",
+    ),
 ];
 
 /// What the Exclude tab's status line says while the app applies a change.
@@ -711,9 +721,7 @@ pub fn updates_row(
         },
         UpdatesState::CheckFailed => UpdatesRow {
             title: "Couldn\u{2019}t check for updates".to_owned(),
-            caption: format!(
-                "No connection, or the update server didn\u{2019}t answer. {checked}"
-            ),
+            caption: format!("No connection, or the update server didn\u{2019}t answer. {checked}"),
             checking: false,
             can_check: true,
         },

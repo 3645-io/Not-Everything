@@ -56,10 +56,11 @@ use objc2_app_kit::{
     NSAccessibilityRadioButtonRole, NSAccessibilitySwitchSubrole, NSApplication,
     NSAttributedStringNSExtendedStringDrawing, NSBaselineOffsetAttributeName, NSButton,
     NSButtonCell, NSButtonType, NSCellStyleMask, NSColor, NSControl, NSControlStateValueOff,
-    NSControlStateValueOn, NSEvent, NSFocusRingType, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSImage, NSKernAttributeName, NSLineBreakMode,
-    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSResponder, NSStringDrawingOptions,
-    NSTextAlignment, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindowDelegate,
+    NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSFocusRingType,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSKernAttributeName,
+    NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSResponder,
+    NSStringDrawingOptions, NSTextAlignment, NSTextFieldDelegate, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSWindowDelegate,
 };
 use objc2_foundation::{
     NSAttributedString, NSAttributedStringKey, NSDictionary, NSNotification, NSNumber, NSPoint,
@@ -74,6 +75,9 @@ use crate::onboarding::OnboardingEvent;
 use crate::settings_view::layout::{self, Frame};
 use crate::shortcut_recorder::Input;
 use crate::theme::{Rgb, Rgba, TypeStyle};
+
+/// A callback that takes the pointer entering (`true`) or leaving (`false`).
+pub(super) type Hook = Box<dyn Fn(bool)>;
 
 // ------------------------------------------------------------------ layers
 
@@ -453,6 +457,9 @@ struct TextContent {
     style: TypeStyle,
     color: Rgb,
     align: NSTextAlignment,
+    /// One line, cut with an ellipsis where it doesn't fit (`text-overflow:
+    /// ellipsis; white-space: nowrap`).
+    truncate: bool,
 }
 
 /// Instance variables of [`TextView`].
@@ -463,6 +470,8 @@ pub(super) struct TextIvars {
     shift: Cell<f64>,
     /// The string as last laid out, with the screen scale it was for.
     drawn: RefCell<Option<(f64, Retained<NSAttributedString>)>>,
+    /// Whether the text is one line cut with an ellipsis.
+    truncate: Cell<bool>,
 }
 
 define_class!(
@@ -482,11 +491,13 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             if let Some(text) = self.attributed(backing_scale(self)) {
-                text.drawWithRect_options_context(
-                    self.bounds(),
-                    NSStringDrawingOptions::UsesLineFragmentOrigin,
-                    None,
-                );
+                let options = if self.ivars().truncate.get() {
+                    NSStringDrawingOptions::UsesLineFragmentOrigin
+                        | NSStringDrawingOptions::TruncatesLastVisibleLine
+                } else {
+                    NSStringDrawingOptions::UsesLineFragmentOrigin
+                };
+                text.drawWithRect_options_context(self.bounds(), options, None);
             }
         }
 
@@ -538,9 +549,16 @@ impl TextView {
             style: *style,
             color,
             align,
+            truncate: self.ivars().truncate.get(),
         });
         *self.ivars().drawn.borrow_mut() = None;
         redraw(self);
+    }
+
+    /// Makes the text one line that ends in an ellipsis where it doesn't
+    /// fit; set before the text.
+    pub(super) fn set_truncating(&self, truncate: bool) {
+        self.ivars().truncate.set(truncate);
     }
 
     /// The text's height when it wraps at `width`.
@@ -614,6 +632,7 @@ pub(super) fn laid_out(
         style: *style,
         color,
         align: NSTextAlignment::Center,
+        truncate: false,
     };
     attributed(&content, shift, scale)
 }
@@ -632,7 +651,11 @@ fn attributed(content: &TextContent, shift: f64, scale: f64) -> Retained<NSAttri
     paragraph.setMinimumLineHeight(line);
     paragraph.setMaximumLineHeight(line);
     paragraph.setAlignment(content.align);
-    paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+    paragraph.setLineBreakMode(if content.truncate {
+        NSLineBreakMode::ByTruncatingTail
+    } else {
+        NSLineBreakMode::ByWordWrapping
+    });
     let (ascent, descent) = (font.ascender(), -font.descender());
     let want = layout::snap_baseline(shift + layout::css_baseline(line, ascent, descent), scale);
     // TextKit lays the first line from the view's top; raise its baseline
@@ -1021,6 +1044,9 @@ pub(super) struct ChoiceIvars {
     ring: OnceCell<Layer>,
     /// A pick takes every click inside it, over its icon and labels.
     whole: Cell<bool>,
+    /// Called with `true` when the pointer enters and `false` when it
+    /// leaves (a tab's label takes `ink-strong`).
+    hover_hook: RefCell<Option<Hook>>,
 }
 
 define_class!(
@@ -1074,12 +1100,18 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             self.ivars().hovered.set(true);
+            if let Some(hook) = &*self.ivars().hover_hook.borrow() {
+                hook(true);
+            }
             redraw(self);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
             self.ivars().hovered.set(false);
+            if let Some(hook) = &*self.ivars().hover_hook.borrow() {
+                hook(false);
+            }
             redraw(self);
         }
 
@@ -1109,6 +1141,24 @@ define_class!(
 );
 
 impl ChoiceControl {
+    /// Calls `hook` with `true` when the pointer enters the control and
+    /// `false` when it leaves (a pick or tab only).
+    #[allow(dead_code)] // The tab bar uses it once the window shows the tabs.
+    pub(super) fn on_hover(&self, hook: impl Fn(bool) + 'static) {
+        *self.ivars().hover_hook.borrow_mut() = Some(Box::new(hook));
+    }
+
+    /// Reads as `role` to VoiceOver, with its selected state (a list row
+    /// or a tab).
+    pub(super) fn set_role(&self, role: &objc2_app_kit::NSAccessibilityRole) {
+        self.setAccessibilityRole(Some(role));
+    }
+
+    /// Changes the name VoiceOver reads.
+    pub(super) fn set_spoken(&self, label: &str) {
+        self.setAccessibilityLabel(Some(&NSString::from_str(label)));
+    }
+
     /// A radio button named `label` for VoiceOver with `tag`, sending
     /// `action` to `target`. A `pick` takes every click inside it and
     /// tracks the pointer for its hover look.
@@ -1484,6 +1534,11 @@ pub(super) struct PushLooks {
     /// The control's corner radius for the focus outline; `None` for a
     /// pill (`.btn`).
     pub radius: Option<f64>,
+    /// Under the pointer, shown by the button's own layer (`None` look: no
+    /// hover); the control must be [`PushControl::hoverable`].
+    pub hover: Look,
+    /// The opacity when disabled; `None` for the button's 0.5.
+    pub disabled_opacity: Option<f32>,
 }
 
 /// Instance variables of [`PushControl`].
@@ -1492,8 +1547,10 @@ pub(super) struct PushIvars {
     looks: RefCell<PushLooks>,
     surface: OnceCell<Retained<SurfaceView>>,
     pressed: Cell<bool>,
+    hovered: Cell<bool>,
     focused: Cell<bool>,
     ring: OnceCell<Layer>,
+    hover_hook: RefCell<Option<Hook>>,
 }
 
 define_class!(
@@ -1530,6 +1587,24 @@ define_class!(
             // SAFETY: `hitTest:` takes an NSPoint and returns a view or nil.
             let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
             hit.map(|_| self.retain().into_super().into_super().into_super())
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.ivars().hovered.set(true);
+            if let Some(hook) = &*self.ivars().hover_hook.borrow() {
+                hook(true);
+            }
+            redraw(self);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.ivars().hovered.set(false);
+            if let Some(hook) = &*self.ivars().hover_hook.borrow() {
+                hook(false);
+            }
+            redraw(self);
         }
 
         /// Pressed in while the mouse is down (`.btn:active`); the button's
@@ -1595,6 +1670,31 @@ impl PushControl {
         button
     }
 
+    /// Tracks the pointer, for the hover look and `hook` (called with
+    /// `true` on entering and `false` on leaving).
+    pub(super) fn hoverable(&self, hook: Option<Hook>) {
+        *self.ivars().hover_hook.borrow_mut() = hook;
+        // SAFETY: the area's owner is the button itself, which keeps it;
+        // no user info.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                NSTrackingAreaOptions::MouseEnteredAndExited
+                    | NSTrackingAreaOptions::ActiveInActiveApp
+                    | NSTrackingAreaOptions::InVisibleRect,
+                Some(self),
+                None,
+            )
+        };
+        self.addTrackingArea(&area);
+    }
+
+    /// Forgets the hover look (the window closed under the pointer).
+    pub(super) fn reset_hover(&self) {
+        self.ivars().hovered.set(false);
+    }
+
     /// Places the button at `frame` with `looks`.
     pub(super) fn set(&self, frame: Frame, looks: PushLooks) {
         self.setFrame(ns_rect(frame));
@@ -1624,7 +1724,23 @@ impl PushControl {
             .unwrap_or_else(|| self.bounds().size.height / 2.0);
         transaction(None, || {
             let none = Look::None;
-            root.show(if iv.pressed.get() { &looks.down } else { &none }, scale);
+            let look = if iv.pressed.get() {
+                &looks.down
+            } else if iv.hovered.get() && self.isEnabled() {
+                &looks.hover
+            } else {
+                &none
+            };
+            root.show(look, scale);
+            let opacity = if self.isEnabled() {
+                1.0
+            } else {
+                looks.disabled_opacity.unwrap_or(DISABLED_OPACITY)
+            };
+            root.set_opacity(opacity);
+            if let Some(surface) = iv.surface.get() {
+                surface.setAlphaValue(f64::from(opacity));
+            }
             if let Some(focus) = looks.focus {
                 focus_ring(self, &iv.ring, iv.focused.get(), radius, focus);
             }
@@ -1673,7 +1789,45 @@ define_class!(
         }
     }
 
+    // SAFETY: the methods below have the signatures the protocol declares;
+    // the rest of it is optional.
+    unsafe impl NSControlTextEditingDelegate for SettingsTarget {
+        /// A character was typed in the Add field or the time field.
+        #[unsafe(method(controlTextDidChange:))]
+        fn control_text_did_change(&self, notification: &NSNotification) {
+            let tag = field_tag(notification);
+            self.with(|c| c.settings_text_changed(tag));
+        }
+
+        /// Editing of a field ended (Return, Tab or a click elsewhere).
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn control_text_did_end_editing(&self, notification: &NSNotification) {
+            let tag = field_tag(notification);
+            self.with(|c| c.settings_text_ended(tag));
+        }
+    }
+
+    // SAFETY: the protocol's own methods are all optional.
+    unsafe impl NSTextFieldDelegate for SettingsTarget {}
+
     impl SettingsTarget {
+        /// A button, list row, tab or menu item of the 0.7 tabs; its tag
+        /// says which ([`tags`]).
+        #[unsafe(method(settingsPressed:))]
+        fn settings_pressed(&self, sender: &AnyObject) {
+            // SAFETY: every sender is an NSControl or NSMenuItem, which
+            // answer `tag`.
+            let tag: isize = unsafe { msg_send![sender, tag] };
+            self.with_control(|c| c.settings_pressed(tag));
+        }
+
+        /// The Check for updates automatically switch.
+        #[unsafe(method(autoUpdatesSwitched:))]
+        fn auto_updates_switched(&self, sender: &NSButton) {
+            let on = sender.state() == NSControlStateValueOn;
+            self.with_control(|c| c.auto_updates_changed(on));
+        }
+
         /// The summon hotkey's caps: start recording a new shortcut.
         #[unsafe(method(shortcutClicked:))]
         fn shortcut_clicked(&self, _sender: Option<&AnyObject>) {
@@ -1790,6 +1944,69 @@ impl SettingsTarget {
     pub(super) fn access_action() -> objc2::runtime::Sel {
         sel!(openAccessSettings:)
     }
+
+    /// The selector of the 0.7 tabs' buttons, rows, tabs and menu items.
+    pub(super) fn pressed_action() -> objc2::runtime::Sel {
+        sel!(settingsPressed:)
+    }
+
+    /// The selector the automatic-check switch sends.
+    pub(super) fn auto_updates_action() -> objc2::runtime::Sel {
+        sel!(autoUpdatesSwitched:)
+    }
+
+    /// Runs `f` on the window controller.
+    pub(super) fn with_controller(&self, f: impl FnOnce(&WinController)) {
+        self.with(f);
+    }
+}
+
+/// The tag of the field a text notification is about.
+fn field_tag(notification: &NSNotification) -> isize {
+    match notification.object() {
+        // SAFETY: the object is the NSControl whose text changed.
+        Some(object) => unsafe { msg_send![&*object, tag] },
+        None => 0,
+    }
+}
+
+/// The tags that say which control of the 0.7 tabs sent
+/// [`SettingsTarget::pressed_action`].
+#[allow(dead_code)] // Used once the window shows the tabs.
+pub(super) mod tags {
+    /// The tabs: this plus the tab's place.
+    pub const TAB: isize = 100;
+    /// A row of the lists: this plus 100 per list plus the row's place.
+    pub const ROW: isize = 1000;
+    /// A list's + buttons: this plus the list (left out, added back,
+    /// network).
+    pub const PLUS: isize = 10;
+    /// A list's − buttons: this plus the list.
+    pub const MINUS: isize = 20;
+    /// The Add a Profile button.
+    pub const PROFILE_BUTTON: isize = 30;
+    /// The Add button of the pattern field.
+    pub const PATTERN_ADD: isize = 31;
+    /// The ? button.
+    pub const HELP: isize = 32;
+    /// The schedule pop-up button.
+    pub const SCHEDULE_BUTTON: isize = 33;
+    /// Rescan Now.
+    pub const RESCAN_NOW: isize = 34;
+    /// Rescan All Now.
+    pub const RESCAN_ALL: isize = 35;
+    /// Check Now.
+    pub const CHECK_NOW: isize = 36;
+    /// The pattern field.
+    pub const PATTERN_FIELD: isize = 37;
+    /// The time field.
+    pub const TIME_FIELD: isize = 38;
+    /// A pattern's remove button: this plus the pattern's place.
+    pub const PATTERN_REMOVE: isize = 2000;
+    /// A profile in the menu: this plus its place.
+    pub const PROFILE_ITEM: isize = 3000;
+    /// A schedule in the menu: this plus its place.
+    pub const SCHEDULE_ITEM: isize = 3100;
 }
 
 /// A plain `NSColor` for code that needs one (the window's background).

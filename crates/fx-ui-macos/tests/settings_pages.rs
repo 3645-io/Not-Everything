@@ -18,14 +18,29 @@ fn at(day_offset: i64, hour: i64, minute: i64) -> i64 {
 }
 
 fn media() -> NetworkFolder {
-    NetworkFolder::new("nas.local", "Media", Path::new(""), Path::new("/Volumes/Media"))
+    NetworkFolder::new(
+        "nas.local",
+        "Media",
+        Path::new(""),
+        Path::new("/Volumes/Media"),
+    )
 }
 
 fn backups() -> NetworkFolder {
-    NetworkFolder::new("nas.local", "Backups", Path::new(""), Path::new("/Volumes/Backups"))
+    NetworkFolder::new(
+        "nas.local",
+        "Backups",
+        Path::new(""),
+        Path::new("/Volumes/Backups"),
+    )
 }
 
-fn live(folder: &NetworkFolder, state: NetworkState, items: u64, last: Option<i64>) -> SettingsLive {
+fn live(
+    folder: &NetworkFolder,
+    state: NetworkState,
+    items: u64,
+    last: Option<i64>,
+) -> SettingsLive {
     let mut l = SettingsLive::default();
     l.network.insert(
         folder.key(),
@@ -41,7 +56,10 @@ fn live(folder: &NetworkFolder, state: NetworkState, items: u64, last: Option<i6
 #[test]
 fn the_five_tabs_in_order_with_their_names() {
     let titles: Vec<_> = SettingsTab::ALL.iter().map(|t| t.title()).collect();
-    assert_eq!(titles, ["General", "Exclude", "Network", "Appearance", "Updates"]);
+    assert_eq!(
+        titles,
+        ["General", "Exclude", "Network", "Appearance", "Updates"]
+    );
     for (n, tab) in SettingsTab::ALL.into_iter().enumerate() {
         assert_eq!(tab.index(), n);
         assert_eq!(SettingsTab::from_index(n), Some(tab));
@@ -87,13 +105,22 @@ fn the_exclude_tab_says_what_the_board_says() {
     assert_eq!(LEFT_OUT_MINUS_LABEL, "Search the selected folder again");
     assert_eq!(LEFT_OUT_BAR_LABEL, "Edit the folders left out");
     assert_eq!(ADDED_BACK_PLUS_LABEL, "Add back a folder");
-    assert_eq!(ADDED_BACK_MINUS_LABEL, "Leave the selected folder out again");
+    assert_eq!(
+        ADDED_BACK_MINUS_LABEL,
+        "Leave the selected folder out again"
+    );
     assert_eq!(ADDED_BACK_BAR_LABEL, "Edit the folders added back");
     assert_eq!(NAMES_TITLE, "Names");
     assert_eq!(NAMES_LABEL, "Leave out files and folders by name");
-    assert_eq!(NAMES_CAPTION, "Checked in every folder, on every disk and network folder.");
+    assert_eq!(
+        NAMES_CAPTION,
+        "Checked in every folder, on every disk and network folder."
+    );
     assert_eq!(PROFILE_BUTTON, "Add a Profile");
-    assert_eq!(NO_PATTERNS, "No patterns. Add one below, or pick a profile.");
+    assert_eq!(
+        NO_PATTERNS,
+        "No patterns. Add one below, or pick a profile."
+    );
     assert_eq!(PATTERN_PLACEHOLDER, "Add a pattern, like build/ or *.log");
     assert_eq!(ADD_BUTTON, "Add");
     assert_eq!(HELP_LABEL, "Pattern syntax");
@@ -105,12 +132,24 @@ fn the_syntax_popover_has_the_boards_six_rows() {
     assert_eq!(
         SYNTAX_ROWS,
         [
-            ("node_modules", "A file or folder with this name, in any folder."),
+            (
+                "node_modules",
+                "A file or folder with this name, in any folder."
+            ),
             ("build/", "Ending in / matches folders only."),
-            ("*.log", "* matches any characters in a name, ? one character."),
-            ("Library/Caches/", "A / inside matches that path, in any folder."),
+            (
+                "*.log",
+                "* matches any characters in a name, ? one character."
+            ),
+            (
+                "Library/Caches/",
+                "A / inside matches that path, in any folder."
+            ),
             ("logs/**/*.gz", "** matches any number of folders."),
-            ("/Volumes/Media/Temp/", "Starting with / matches one place only."),
+            (
+                "/Volumes/Media/Temp/",
+                "Starting with / matches one place only."
+            ),
         ]
     );
 }
@@ -118,18 +157,27 @@ fn the_syntax_popover_has_the_boards_six_rows() {
 #[test]
 fn the_status_line_counts_items_with_thousands_separators() {
     assert_eq!(
-        apply_text(Applying { items: 12_408, leaving: true }),
+        apply_text(Applying {
+            items: 12_408,
+            leaving: true
+        }),
         "Leaving 12,408 items out of search\u{2026}"
     );
     assert_eq!(
-        apply_text(Applying { items: 12_408, leaving: false }),
+        apply_text(Applying {
+            items: 12_408,
+            leaving: false
+        }),
         "Searching 12,408 items again\u{2026}"
     );
 }
 
 #[test]
 fn folder_rows_name_place_and_speak_each_folder() {
-    let out = vec![PathBuf::from("/Users/me/Library/Caches"), PathBuf::from("/Volumes/Media/Archive")];
+    let out = vec![
+        PathBuf::from("/Users/me/Library/Caches"),
+        PathBuf::from("/Volumes/Media/Archive"),
+    ];
     let rows = folder_rows(&out, Some(Path::new("/Users/me")), None);
     assert_eq!(rows[0].name, "Caches");
     assert_eq!(rows[0].path, "~/Library/Caches");
@@ -140,7 +188,10 @@ fn folder_rows_name_place_and_speak_each_folder() {
     let rows = folder_rows(&back, Some(Path::new("/Users/me")), Some(&out));
     assert_eq!(rows[0].name, "2026");
     assert_eq!(rows[0].side, "inside Archive");
-    assert_eq!(rows[0].spoken, "2026, /Volumes/Media/Archive/2026, inside Archive");
+    assert_eq!(
+        rows[0].spoken,
+        "2026, /Volumes/Media/Archive/2026, inside Archive"
+    );
 }
 
 #[test]
@@ -161,7 +212,10 @@ fn the_network_tab_says_what_the_board_says() {
     assert_eq!(RESCAN_ALL, "Rescan All Now");
     assert_eq!(RESCAN_NOW, "Rescan Now");
     assert_eq!(RESCAN_LABEL, "Rescan");
-    assert_eq!(RESCAN_CAPTION, "A rescan missed while it was away runs when it\u{2019}s back.");
+    assert_eq!(
+        RESCAN_CAPTION,
+        "A rescan missed while it was away runs when it\u{2019}s back."
+    );
     assert_eq!(TIME_FIELD_LABEL, "Rescan time");
 }
 
@@ -173,17 +227,40 @@ fn network_rows_show_the_count_rescanning_not_answering_or_not_connected() {
     assert_eq!(rows[0].name, "Media");
     assert_eq!(rows[0].path, "nas.local \u{b7} /Volumes/Media");
     assert_eq!(rows[0].side, NetworkSide::Items("182,340 items".to_owned()));
-    assert_eq!(rows[1].side, NetworkSide::NotConnected, "unreported means not connected");
-    assert_eq!(rows[1].spoken, "Backups, nas.local \u{b7} /Volumes/Backups, Not connected");
+    assert_eq!(
+        rows[1].side,
+        NetworkSide::NotConnected,
+        "unreported means not connected"
+    );
+    assert_eq!(
+        rows[1].spoken,
+        "Backups, nas.local \u{b7} /Volumes/Backups, Not connected"
+    );
     l.network.insert(
         m.key(),
-        NetworkLive { state: NetworkState::Rescanning { scanned: 1, total: 2 }, items: 5, last_scan: None },
+        NetworkLive {
+            state: NetworkState::Rescanning {
+                scanned: 1,
+                total: 2,
+            },
+            items: 5,
+            last_scan: None,
+        },
     );
-    assert_eq!(network_rows(&[m.clone()], &l)[0].side, NetworkSide::Rescanning);
+    assert_eq!(
+        network_rows(std::slice::from_ref(&m), &l)[0].side,
+        NetworkSide::Rescanning
+    );
     assert_eq!(NetworkSide::Rescanning.text(), "Rescanning\u{2026}");
     l.network.insert(
         m.key(),
-        NetworkLive { state: NetworkState::NotAnswering { after_items: 42_000 }, items: 5, last_scan: None },
+        NetworkLive {
+            state: NetworkState::NotAnswering {
+                after_items: 42_000,
+            },
+            items: 5,
+            last_scan: None,
+        },
     );
     let row = &network_rows(&[m], &l)[0];
     assert_eq!(row.side, NetworkSide::NotAnswering);
@@ -205,34 +282,72 @@ fn the_selected_folder_says_when_it_was_last_scanned() {
     assert_eq!(s.caption, "Today at 04:00 \u{b7} 182,340 items");
     assert!(s.can_rescan);
     assert_eq!(s.progress, None);
-    let never = NetworkLive { last_scan: None, ..l };
-    assert_eq!(network_status(&m, &never, NOW, &UTC).caption, "Not scanned yet");
+    let never = NetworkLive {
+        last_scan: None,
+        ..l
+    };
+    assert_eq!(
+        network_status(&m, &never, NOW, &UTC).caption,
+        "Not scanned yet"
+    );
 }
 
 #[test]
 fn a_rescanning_folder_shows_progress_and_cannot_be_rescanned() {
     let l = NetworkLive {
-        state: NetworkState::Rescanning { scanned: 42_000, total: 182_340 },
+        state: NetworkState::Rescanning {
+            scanned: 42_000,
+            total: 182_340,
+        },
         items: 182_340,
         last_scan: Some(at(0, 4, 0)),
     };
     let s = network_status(&media(), &l, NOW, &UTC);
     assert_eq!(s.label, "Rescanning");
-    assert_eq!(s.caption, "Search keeps the last scan until this one finishes.");
+    assert_eq!(
+        s.caption,
+        "Search keeps the last scan until this one finishes."
+    );
     let (share, text) = s.progress.unwrap();
     assert_eq!((share * 100.0).round(), 23.0);
     assert_eq!(text, "Rescanning\u{2026} 42,000 of about 182,340");
     assert!(!s.can_rescan);
-    let unknown = NetworkLive { state: NetworkState::Rescanning { scanned: 10, total: 0 }, ..l };
-    assert_eq!(network_status(&media(), &unknown, NOW, &UTC).progress.unwrap().0, 0.0);
-    let over = NetworkLive { state: NetworkState::Rescanning { scanned: 20, total: 10 }, ..l };
-    assert_eq!(network_status(&media(), &over, NOW, &UTC).progress.unwrap().0, 1.0);
+    let unknown = NetworkLive {
+        state: NetworkState::Rescanning {
+            scanned: 10,
+            total: 0,
+        },
+        ..l
+    };
+    assert_eq!(
+        network_status(&media(), &unknown, NOW, &UTC)
+            .progress
+            .unwrap()
+            .0,
+        0.0
+    );
+    let over = NetworkLive {
+        state: NetworkState::Rescanning {
+            scanned: 20,
+            total: 10,
+        },
+        ..l
+    };
+    assert_eq!(
+        network_status(&media(), &over, NOW, &UTC)
+            .progress
+            .unwrap()
+            .0,
+        1.0
+    );
 }
 
 #[test]
 fn a_folder_that_stopped_answering_says_so_and_can_be_rescanned() {
     let l = NetworkLive {
-        state: NetworkState::NotAnswering { after_items: 42_000 },
+        state: NetworkState::NotAnswering {
+            after_items: 42_000,
+        },
         items: 182_340,
         last_scan: Some(at(0, 4, 0)),
     };
@@ -247,7 +362,11 @@ fn a_folder_that_stopped_answering_says_so_and_can_be_rescanned() {
 
 #[test]
 fn a_folder_that_is_not_connected_is_hidden_until_it_is_back() {
-    let l = NetworkLive { state: NetworkState::NotConnected, items: 0, last_scan: None };
+    let l = NetworkLive {
+        state: NetworkState::NotConnected,
+        items: 0,
+        last_scan: None,
+    };
     let s = network_status(&backups(), &l, NOW, &UTC);
     assert_eq!(s.label, "Not connected");
     assert_eq!(
@@ -262,8 +381,15 @@ fn a_folder_that_is_not_connected_is_hidden_until_it_is_back() {
         "Hidden from search until /Volumes/Backups is back."
     );
     let mut daily = backups();
-    daily.schedule = Schedule::DailyAt(TimeOfDay { hour: 2, minute: 30 });
-    assert!(network_status(&daily, &l, NOW, &UTC).caption.contains("The 02:30 rescan"));
+    daily.schedule = Schedule::DailyAt(TimeOfDay {
+        hour: 2,
+        minute: 30,
+    });
+    assert!(
+        network_status(&daily, &l, NOW, &UTC)
+            .caption
+            .contains("The 02:30 rescan")
+    );
 }
 
 #[test]
@@ -274,9 +400,20 @@ fn the_network_buttons_follow_the_folders_states() {
     assert!(can_remove_network(Some(&b), &l));
     assert!(!can_remove_network(None, &l));
     assert!(can_rescan_all(&[m.clone(), b.clone()], &l));
-    assert!(!can_rescan_all(&[b.clone()], &l), "none connected");
+    assert!(
+        !can_rescan_all(std::slice::from_ref(&b), &l),
+        "none connected"
+    );
     assert!(!can_rescan_all(&[], &l));
-    let scanning = live(&m, NetworkState::Rescanning { scanned: 1, total: 9 }, 5, None);
+    let scanning = live(
+        &m,
+        NetworkState::Rescanning {
+            scanned: 1,
+            total: 9,
+        },
+        5,
+        None,
+    );
     assert!(!can_remove_network(Some(&m), &scanning));
     assert!(!can_rescan_all(&[m, b], &scanning));
 }
@@ -284,13 +421,19 @@ fn the_network_buttons_follow_the_folders_states() {
 #[test]
 fn dates_read_as_today_yesterday_or_a_day_and_month() {
     assert_eq!(when(at(0, 9, 12), NOW, &UTC).sentence(), "today at 09:12");
-    assert_eq!(when(at(1, 9, 12), NOW, &UTC).sentence(), "yesterday at 09:12");
+    assert_eq!(
+        when(at(1, 9, 12), NOW, &UTC).sentence(),
+        "yesterday at 09:12"
+    );
     assert_eq!(when(at(0, 4, 0), NOW, &UTC).line(), "Today at 04:00");
     assert_eq!(when(at(1, 23, 59), NOW, &UTC).line(), "Yesterday at 23:59");
     // 2 Dec 2026 minus 4 days is 28 November.
     assert_eq!(when(at(4, 9, 12), NOW, &UTC).sentence(), "on 28 November");
     assert_eq!(when(at(4, 9, 12), NOW, &UTC).line(), "28 November");
-    assert_eq!(when(at(400, 9, 12), NOW, &UTC).sentence(), "on 28 October 2025");
+    assert_eq!(
+        when(at(400, 9, 12), NOW, &UTC).sentence(),
+        "on 28 October 2025"
+    );
 }
 
 #[test]
@@ -298,12 +441,18 @@ fn dates_use_the_local_day() {
     let dubai = FixedOffset(4 * 3_600);
     // 21:00 UTC yesterday is 01:00 today in Dubai.
     assert_eq!(when(at(1, 21, 0), NOW, &dubai).sentence(), "today at 01:00");
-    assert_eq!(when(at(1, 21, 0), NOW, &UTC).sentence(), "yesterday at 21:00");
+    assert_eq!(
+        when(at(1, 21, 0), NOW, &UTC).sentence(),
+        "yesterday at 21:00"
+    );
 }
 
 #[test]
 fn updates_while_up_to_date_with_automatic_checks_on() {
-    let l = UpdatesLive { state: UpdatesState::UpToDate, last_checked: Some(at(0, 9, 12)) };
+    let l = UpdatesLive {
+        state: UpdatesState::UpToDate,
+        last_checked: Some(at(0, 9, 12)),
+    };
     let r = updates_row("Not-Everything", "0.7.0", true, &l, NOW, &UTC);
     assert_eq!(r.title, "Not-Everything 0.7.0 is up to date");
     assert_eq!(r.caption, "Last checked today at 09:12.");
@@ -313,7 +462,10 @@ fn updates_while_up_to_date_with_automatic_checks_on() {
 
 #[test]
 fn updates_while_checking() {
-    let l = UpdatesLive { state: UpdatesState::Checking, last_checked: Some(at(0, 9, 12)) };
+    let l = UpdatesLive {
+        state: UpdatesState::Checking,
+        last_checked: Some(at(0, 9, 12)),
+    };
     let r = updates_row("Not-Everything", "0.7.0", true, &l, NOW, &UTC);
     assert_eq!(r.title, "Checking for updates\u{2026}");
     assert_eq!(r.caption, "Last checked today at 09:12.");
@@ -323,7 +475,10 @@ fn updates_while_checking() {
 
 #[test]
 fn updates_when_the_check_did_not_get_through() {
-    let l = UpdatesLive { state: UpdatesState::CheckFailed, last_checked: Some(at(1, 9, 12)) };
+    let l = UpdatesLive {
+        state: UpdatesState::CheckFailed,
+        last_checked: Some(at(1, 9, 12)),
+    };
     let r = updates_row("Not-Everything", "0.7.0", true, &l, NOW, &UTC);
     assert_eq!(r.title, "Couldn\u{2019}t check for updates");
     assert_eq!(
@@ -335,10 +490,16 @@ fn updates_when_the_check_did_not_get_through() {
 
 #[test]
 fn updates_with_automatic_checks_off() {
-    let l = UpdatesLive { state: UpdatesState::UpToDate, last_checked: Some(at(4, 9, 12)) };
+    let l = UpdatesLive {
+        state: UpdatesState::UpToDate,
+        last_checked: Some(at(4, 9, 12)),
+    };
     let r = updates_row("Not-Everything", "0.7.0", false, &l, NOW, &UTC);
     assert_eq!(r.title, "Not-Everything 0.7.0");
-    assert_eq!(r.caption, "Automatic checks are off. Last checked on 28 November.");
+    assert_eq!(
+        r.caption,
+        "Automatic checks are off. Last checked on 28 November."
+    );
     assert!(r.can_check);
 }
 
@@ -347,10 +508,16 @@ fn updates_before_any_check_and_without_an_updater() {
     let none = UpdatesLive::default();
     let r = updates_row("Not-Everything", "0.7.0", true, &none, NOW, &UTC);
     assert_eq!(r.caption, "Not checked yet.");
-    let gone = UpdatesLive { state: UpdatesState::Unavailable, last_checked: None };
+    let gone = UpdatesLive {
+        state: UpdatesState::Unavailable,
+        last_checked: None,
+    };
     let r = updates_row("Not-Everything", "0.7.0", true, &gone, NOW, &UTC);
     assert_eq!(r.title, "Updates aren\u{2019}t available");
-    assert_eq!(r.caption, "This copy of Not-Everything can\u{2019}t check for updates.");
+    assert_eq!(
+        r.caption,
+        "This copy of Not-Everything can\u{2019}t check for updates."
+    );
     assert!(!r.can_check);
 }
 
@@ -363,5 +530,8 @@ fn the_updates_card_says_what_the_board_says() {
         "Checks once a day and asks before installing. The check sends only the app\u{2019}s version."
     );
     assert_eq!(CHECK_NOW, "Check Now");
-    assert_eq!(UPDATES_NOTE, "Updates are signed, and checked before they install.");
+    assert_eq!(
+        UPDATES_NOTE,
+        "Updates are signed, and checked before they install."
+    );
 }

@@ -19,7 +19,10 @@ fn media() -> NetworkFolder {
 
 #[test]
 fn the_default_schedule_is_every_day_at_four() {
-    assert_eq!(Schedule::default(), Schedule::DailyAt(TimeOfDay { hour: 4, minute: 0 }));
+    assert_eq!(
+        Schedule::default(),
+        Schedule::DailyAt(TimeOfDay { hour: 4, minute: 0 })
+    );
     assert_eq!(DEFAULT_TIME.to_string(), "04:00");
     assert_eq!(media().schedule, Schedule::default());
 }
@@ -34,7 +37,9 @@ fn the_time_field_reads_common_spellings() {
     assert_eq!(TimeOfDay::parse("0415"), t(4, 15));
     assert_eq!(TimeOfDay::parse("7"), t(7, 0));
     assert_eq!(TimeOfDay::parse("00:00"), t(0, 0));
-    for bad in ["", ":", "24:00", "12:60", "ab", "12:", ":30", "1:2:3", "-1:00", "123:00", "12:345"] {
+    for bad in [
+        "", ":", "24:00", "12:60", "ab", "12:", ":30", "1:2:3", "-1:00", "123:00", "12:345",
+    ] {
         assert_eq!(TimeOfDay::parse(bad), None, "{bad:?}");
     }
 }
@@ -47,7 +52,10 @@ fn schedules_round_trip_as_text() {
         Schedule::EveryHours(6),
         Schedule::EveryHours(12),
         Schedule::DailyAt(TimeOfDay { hour: 4, minute: 0 }),
-        Schedule::DailyAt(TimeOfDay { hour: 23, minute: 5 }),
+        Schedule::DailyAt(TimeOfDay {
+            hour: 23,
+            minute: 5,
+        }),
         Schedule::Manual,
     ] {
         assert_eq!(Schedule::parse(&schedule.to_text()), Some(schedule));
@@ -55,7 +63,15 @@ fn schedules_round_trip_as_text() {
     assert_eq!(Schedule::DailyAt(DEFAULT_TIME).to_text(), "daily:04:00");
     assert_eq!(Schedule::EveryHours(6).to_text(), "every:6");
     assert_eq!(Schedule::Manual.to_text(), "manual");
-    for bad in ["", "weekly", "every:0", "every:x", "every:999", "daily:25:00", "daily:"] {
+    for bad in [
+        "",
+        "weekly",
+        "every:0",
+        "every:x",
+        "every:999",
+        "daily:25:00",
+        "daily:",
+    ] {
         assert_eq!(Schedule::parse(bad), None, "{bad:?}");
     }
 }
@@ -74,14 +90,26 @@ fn the_menu_is_the_boards_six_entries() {
             "Only with Rescan Now"
         ]
     );
-    let separated: Vec<_> = ScheduleChoice::menu().iter().map(|c| c.separated()).collect();
+    let separated: Vec<_> = ScheduleChoice::menu()
+        .iter()
+        .map(|c| c.separated())
+        .collect();
     assert_eq!(separated, [false, false, false, false, true, true]);
     assert_eq!(Schedule::default().choice(), ScheduleChoice::Daily);
     assert_eq!(Schedule::EveryHours(6).choice().label(), "Every 6 hours");
     assert_eq!(Schedule::Manual.choice(), ScheduleChoice::Manual);
-    let time = TimeOfDay { hour: 3, minute: 30 };
-    assert_eq!(ScheduleChoice::Daily.schedule(time), Schedule::DailyAt(time));
-    assert_eq!(ScheduleChoice::Hours(2).schedule(time), Schedule::EveryHours(2));
+    let time = TimeOfDay {
+        hour: 3,
+        minute: 30,
+    };
+    assert_eq!(
+        ScheduleChoice::Daily.schedule(time),
+        Schedule::DailyAt(time)
+    );
+    assert_eq!(
+        ScheduleChoice::Hours(2).schedule(time),
+        Schedule::EveryHours(2)
+    );
     assert_eq!(ScheduleChoice::Manual.schedule(time), Schedule::Manual);
 }
 
@@ -126,7 +154,10 @@ fn a_folder_line_round_trips_with_awkward_names() {
 fn a_bad_folder_line_does_not_read_and_a_bad_schedule_becomes_the_default() {
     assert_eq!(NetworkFolder::parse(""), None);
     assert_eq!(NetworkFolder::parse("a|b|c"), None);
-    assert_eq!(NetworkFolder::parse("|Media||/Volumes/Media|Media|manual"), None);
+    assert_eq!(
+        NetworkFolder::parse("|Media||/Volumes/Media|Media|manual"),
+        None
+    );
     assert_eq!(NetworkFolder::parse("nas|Media|||Media|manual"), None);
     let f = NetworkFolder::parse("nas|Media||/Volumes/Media|Media|sometimes").unwrap();
     assert_eq!(f.schedule, Schedule::default());
@@ -139,7 +170,12 @@ fn the_same_folder_is_added_once() {
     let mut moved = media();
     moved.mount_path = PathBuf::from("/Volumes/Media-1");
     assert!(!add_folder(&mut list, moved), "the mount point can change");
-    let other = NetworkFolder::new("nas.local", "Backups", Path::new(""), Path::new("/Volumes/Backups"));
+    let other = NetworkFolder::new(
+        "nas.local",
+        "Backups",
+        Path::new(""),
+        Path::new("/Volumes/Backups"),
+    );
     assert!(add_folder(&mut list, other));
     assert_eq!(list.len(), 2);
     assert_eq!(media().key(), media().key());
@@ -148,10 +184,22 @@ fn the_same_folder_is_added_once() {
 #[test]
 fn mount_sources_name_a_server_and_share() {
     let s = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
-    assert_eq!(split_mount_source("//me@nas.local/Media"), s("nas.local", "Media"));
-    assert_eq!(split_mount_source("//nas.local/Media"), s("nas.local", "Media"));
-    assert_eq!(split_mount_source("//GUEST:@nas/My%20Share"), s("nas", "My%20Share"));
-    assert_eq!(split_mount_source("nas.local:/export/media"), s("nas.local", "media"));
+    assert_eq!(
+        split_mount_source("//me@nas.local/Media"),
+        s("nas.local", "Media")
+    );
+    assert_eq!(
+        split_mount_source("//nas.local/Media"),
+        s("nas.local", "Media")
+    );
+    assert_eq!(
+        split_mount_source("//GUEST:@nas/My%20Share"),
+        s("nas", "My%20Share")
+    );
+    assert_eq!(
+        split_mount_source("nas.local:/export/media"),
+        s("nas.local", "media")
+    );
     assert_eq!(split_mount_source("/dev/disk3s1"), None);
     assert_eq!(split_mount_source("map auto_home"), None);
 }
@@ -168,8 +216,14 @@ map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
     assert_eq!(
         network_mounts(output),
         [
-            ("//me@nas.local/Media".to_owned(), PathBuf::from("/Volumes/Media")),
-            ("nas.local:/export/backups".to_owned(), PathBuf::from("/Volumes/Backups")),
+            (
+                "//me@nas.local/Media".to_owned(),
+                PathBuf::from("/Volumes/Media")
+            ),
+            (
+                "nas.local:/export/backups".to_owned(),
+                PathBuf::from("/Volumes/Backups")
+            ),
         ]
     );
 }
@@ -177,8 +231,14 @@ map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
 #[test]
 fn a_chosen_folder_is_found_on_its_share() {
     let mounts = vec![
-        ("//me@nas.local/Media".to_owned(), PathBuf::from("/Volumes/Media")),
-        ("//me@nas.local/Backups".to_owned(), PathBuf::from("/Volumes/Backups")),
+        (
+            "//me@nas.local/Media".to_owned(),
+            PathBuf::from("/Volumes/Media"),
+        ),
+        (
+            "//me@nas.local/Backups".to_owned(),
+            PathBuf::from("/Volumes/Backups"),
+        ),
     ];
     let f = share_of(Path::new("/Volumes/Media/Photos/2026"), &mounts).unwrap();
     assert_eq!(f.server, "nas.local");

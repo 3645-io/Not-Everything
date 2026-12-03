@@ -578,6 +578,24 @@ pub mod layout {
             top
         }
 
+        /// A block `height` tall `gap` below the last one; returns its top.
+        pub fn put(&mut self, gap: f64, height: f64) -> f64 {
+            let top = self.y + gap;
+            self.y = top + height;
+            top
+        }
+
+        /// Where the next block would start before its gap: the bottom of
+        /// the last one.
+        pub fn cursor(&self) -> f64 {
+            self.y
+        }
+
+        /// Moves the cursor to `y` (past a rule and its padding).
+        pub fn set_cursor(&mut self, y: f64) {
+            self.y = y;
+        }
+
         /// The card's frame, with its bottom padding.
         pub fn frame(&self) -> Frame {
             Frame::new(
@@ -1162,7 +1180,12 @@ pub mod layout {
     pub fn inline_callout(x: f64, top: f64, width: f64, text_height: f64) -> (Frame, Frame) {
         let [py, px] = metrics::CALLOUT_INLINE_PADDING;
         let frame = Frame::new(x, top, width, text_height + 2.0 * (py + 1.0));
-        let text = Frame::new(x + 1.0 + px, top + 1.0 + py, width - 2.0 * (1.0 + px), text_height);
+        let text = Frame::new(
+            x + 1.0 + px,
+            top + 1.0 + py,
+            width - 2.0 * (1.0 + px),
+            text_height,
+        );
         (frame, text)
     }
 
@@ -1210,7 +1233,12 @@ pub mod layout {
         let gap = metrics::PATTERN_GAP;
         let size = metrics::PATTERN_REMOVE;
         let middle = row.y + row.height / 2.0;
-        let remove = Frame::new(row.right() - pad_right - size, middle - size / 2.0, size, size);
+        let remove = Frame::new(
+            row.right() - pad_right - size,
+            middle - size / 2.0,
+            size,
+            size,
+        );
         let text_x = row.x + pad_left;
         let line = styles::PATTERN_TEXT.line_height;
         let meaning_x = text_x + metrics::PATTERN_COLUMN + gap;
@@ -1243,8 +1271,18 @@ pub mod layout {
         let gap = metrics::ADD_GAP;
         let height = metrics::FIELD_HEIGHT.max(add_size.1);
         let help_size = metrics::HELP_SIZE;
-        let help = Frame::new(x + width - help_size, top + (height - help_size) / 2.0, help_size, help_size);
-        let add = Frame::new(help.x - gap - add_size.0, top + (height - add_size.1) / 2.0, add_size.0, add_size.1);
+        let help = Frame::new(
+            x + width - help_size,
+            top + (height - help_size) / 2.0,
+            help_size,
+            help_size,
+        );
+        let add = Frame::new(
+            help.x - gap - add_size.0,
+            top + (height - add_size.1) / 2.0,
+            add_size.0,
+            add_size.1,
+        );
         AddRow {
             field: Frame::new(x, top, add.x - gap - x, metrics::FIELD_HEIGHT),
             add,

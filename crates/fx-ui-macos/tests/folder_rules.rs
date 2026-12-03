@@ -6,9 +6,9 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use fx_ui_macos::folder_rules::{
-    AddBack, add_back, add_left_out, display_path, escape, escape_path, folder_name,
-    inside_text, is_inside, is_left_out_text, left_out_parent, not_inside_text, remove_left_out,
-    unescape, unescape_bytes, unescape_path,
+    AddBack, add_back, add_left_out, display_path, escape, escape_path, folder_name, inside_text,
+    is_inside, is_left_out_text, left_out_parent, not_inside_text, remove_left_out, unescape,
+    unescape_bytes, unescape_path,
 };
 
 fn p(s: &str) -> PathBuf {
@@ -25,9 +25,18 @@ fn round(path: &Path) -> String {
 
 #[test]
 fn plain_paths_are_written_as_they_are() {
-    assert_eq!(round(&p("/Volumes/Media/Archive")), "/Volumes/Media/Archive");
-    assert_eq!(round(&p("/Users/me/Virtual Machines")), "/Users/me/Virtual Machines");
-    assert_eq!(round(&p("/Users/me/Caf\u{e9} \u{65e5}\u{672c}")), "/Users/me/Caf\u{e9} \u{65e5}\u{672c}");
+    assert_eq!(
+        round(&p("/Volumes/Media/Archive")),
+        "/Volumes/Media/Archive"
+    );
+    assert_eq!(
+        round(&p("/Users/me/Virtual Machines")),
+        "/Users/me/Virtual Machines"
+    );
+    assert_eq!(
+        round(&p("/Users/me/Caf\u{e9} \u{65e5}\u{672c}")),
+        "/Users/me/Caf\u{e9} \u{65e5}\u{672c}"
+    );
 }
 
 #[test]
@@ -80,8 +89,14 @@ fn a_folder_is_not_inside_itself_and_names_compare_by_component() {
     assert!(!is_inside(Path::new("/a/b"), Path::new("/a/b")));
     assert!(!is_inside(Path::new("/a/bc"), Path::new("/a/b")));
     let left = [p("/a"), p("/a/b")];
-    assert_eq!(left_out_parent(Path::new("/a/b/c"), &left), Some(Path::new("/a/b")));
-    assert_eq!(left_out_parent(Path::new("/a/x"), &left), Some(Path::new("/a")));
+    assert_eq!(
+        left_out_parent(Path::new("/a/b/c"), &left),
+        Some(Path::new("/a/b"))
+    );
+    assert_eq!(
+        left_out_parent(Path::new("/a/x"), &left),
+        Some(Path::new("/a"))
+    );
     assert_eq!(left_out_parent(Path::new("/z"), &left), None);
 }
 
@@ -147,11 +162,23 @@ fn rows_name_and_place_a_folder() {
     assert_eq!(folder_name(Path::new("/Users/me/Library/Caches")), "Caches");
     assert_eq!(folder_name(Path::new("/")), "/");
     let home = Some(Path::new("/Users/me"));
-    assert_eq!(display_path(Path::new("/Users/me/Library/Caches"), home), "~/Library/Caches");
-    assert_eq!(display_path(Path::new("/Volumes/Media/Archive"), home), "/Volumes/Media/Archive");
-    assert_eq!(display_path(Path::new("/Users/me/Library"), None), "/Users/me/Library");
+    assert_eq!(
+        display_path(Path::new("/Users/me/Library/Caches"), home),
+        "~/Library/Caches"
+    );
+    assert_eq!(
+        display_path(Path::new("/Volumes/Media/Archive"), home),
+        "/Volumes/Media/Archive"
+    );
+    assert_eq!(
+        display_path(Path::new("/Users/me/Library"), None),
+        "/Users/me/Library"
+    );
     let out = [p("/Volumes/Media/Archive")];
-    assert_eq!(inside_text(Path::new("/Volumes/Media/Archive/2026"), &out), "inside Archive");
+    assert_eq!(
+        inside_text(Path::new("/Volumes/Media/Archive/2026"), &out),
+        "inside Archive"
+    );
     assert_eq!(inside_text(Path::new("/elsewhere"), &out), "");
 }
 

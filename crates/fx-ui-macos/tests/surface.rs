@@ -511,3 +511,74 @@ fn glyphs_are_strokes_in_a_template_mask() {
         assert!(inked > 60 && inked < 36 * 36 / 2, "{glyph:?}: {inked}");
     }
 }
+
+#[test]
+fn the_spinner_is_a_ring_with_a_coloured_top_quarter() {
+    use fx_ui_macos::surface::{render_progress_fill, render_spinner};
+    use fx_ui_macos::theme::Rgb;
+    let ring = Rgb(0xcfd8dc);
+    let arc = Rgb(0x0b6e36);
+    // 14 points at 2x: 28 pixels; the ring is 2 points (4 pixels) wide.
+    let p = render_spinner(14.0, 2.0, ring, arc, 0.0, 2.0);
+    assert_eq!((p.width, p.height), (28, 28));
+    // The top of the ring is the arc's colour, the sides the ring's.
+    let (top, a) = p.color(14, 1);
+    assert_eq!(a, 255);
+    assert!(
+        top.iter().zip(arc.bytes()).all(|(g, w)| g.abs_diff(w) <= 2),
+        "{top:?}"
+    );
+    let (left, _) = p.color(1, 14);
+    assert!(
+        left.iter()
+            .zip(ring.bytes())
+            .all(|(g, w)| g.abs_diff(w) <= 2),
+        "{left:?}"
+    );
+    let (bottom, _) = p.color(14, 26);
+    assert!(
+        bottom
+            .iter()
+            .zip(ring.bytes())
+            .all(|(g, w)| g.abs_diff(w) <= 2),
+        "{bottom:?}"
+    );
+    // The middle is empty.
+    assert_eq!(p.pixel(14, 14)[3], 0);
+    // Turned a quarter clockwise, the arc is on the right.
+    let q = render_spinner(14.0, 2.0, ring, arc, 90.0, 2.0);
+    let (right, _) = q.color(26, 14);
+    assert!(
+        right
+            .iter()
+            .zip(arc.bytes())
+            .all(|(g, w)| g.abs_diff(w) <= 2),
+        "{right:?}"
+    );
+    let (top, _) = q.color(14, 1);
+    assert!(
+        top.iter()
+            .zip(ring.bytes())
+            .all(|(g, w)| g.abs_diff(w) <= 2),
+        "{top:?}"
+    );
+
+    // The fill: a pill with the board's gradient across its width.
+    let f = render_progress_fill(100.0, 10.0, 1.0);
+    assert_eq!((f.width, f.height), (100, 10));
+    assert_eq!(f.pixel(0, 0)[3], 0, "the corner is clear");
+    let (start, a) = f.color(8, 5);
+    assert_eq!(a, 255);
+    let (end, _) = f.color(92, 5);
+    assert!(
+        start[1] > end[1],
+        "green-light to green-dark: {start:?} {end:?}"
+    );
+    let (mid, _) = f.color(50, 5);
+    assert!(
+        mid.iter()
+            .zip([0x18, 0xb0, 0x5a])
+            .all(|(g, w)| g.abs_diff(w) <= 3),
+        "{mid:?}"
+    );
+}
