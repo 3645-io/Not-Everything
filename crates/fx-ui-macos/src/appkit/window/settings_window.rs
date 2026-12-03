@@ -1619,9 +1619,11 @@ impl WinController {
     #[cfg(feature = "measure")]
     fn show_settings_for_measure(&self) {
         let Some((tab, demo)) = crate::app_args::measure_settings::requested() else {
+            eprintln!("settings: no measure options");
             return;
         };
         let Some(ui) = self.settings_ui_built() else {
+            eprintln!("settings: no resident state");
             return;
         };
         let now = now_secs();
@@ -1669,9 +1671,35 @@ impl WinController {
         ui.fit_window(true);
         ui.0.window.center();
         ui.0.window.orderFront(None);
+        // No field takes the focus until the user does.
+        ui.0.window.makeFirstResponder(None);
+        ui.0.exclude.field.set_focused(false);
+        ui.0.network.time.set_focused(false);
         eprintln!("settings-window-number {}", ui.0.window.windowNumber());
         if syntax {
-            self.toggle_syntax(&ui);
+            // The popover's content in a borderless window of its own: a
+            // popover doesn't draw in a background app, and the screenshot
+            // is of the content (the system draws the popover's arrow).
+            let theme = Theme::for_dark(is_dark(MainThreadMarker::from(self)));
+            let (view, size) = ui.0.syntax_view(theme);
+            // SAFETY: a valid frame, style and backing, as the Settings
+            // window's own.
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(MainThreadMarker::from(self)),
+                    NSRect::new(NSPoint::new(40.0, 40.0), size),
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            // SAFETY: the window is kept for the life of the process (a
+            // measurement run) and never closed.
+            unsafe { window.setReleasedWhenClosed(false) };
+            window.setContentView(Some(&view));
+            window.orderFront(None);
+            eprintln!("popover-window-number {}", window.windowNumber());
+            std::mem::forget(window);
         }
     }
 
@@ -1798,6 +1826,7 @@ impl WinController {
         }
         activate(&NSApplication::sharedApplication(mtm));
         ui.0.window.makeKeyAndOrderFront(None);
+        ui.0.window.makeFirstResponder(None);
     }
 
     /// The Settings window closed: release the icons it decoded.
