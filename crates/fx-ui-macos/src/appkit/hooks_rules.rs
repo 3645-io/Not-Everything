@@ -19,11 +19,12 @@
 //! - A thread per engine forwards the engine's [`RulesProgress`] reports
 //!   to the Exclude tab's status line ([`tab_line`]: "Leaving 12,408 items
 //!   out of search…", "Searching 1,204 items again…") and the status bar's
-//!   busy line ([`status_line`]: "Applying folder rules…"), at most every
-//!   [`THROTTLE`] ([`Throttle`]), until the change is done.
+//!   busy line ([`status_line`]: "Applying folder rules…", in the bar's
+//!   [`StatusPart::Rules`] slot), at most every [`THROTTLE`]
+//!   ([`Throttle`]), until the change is done.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -33,7 +34,7 @@ use fx_engine::{Engine, RulesProgress};
 use fx_fs::{FolderRules, parse_pattern};
 
 use super::settings_hooks::{Ctx, LivePublisher, Start};
-use super::window;
+use super::window::{self, StatusPart};
 use crate::APP_NAME;
 use crate::settings::Settings;
 use crate::settings_pages::{Applying, SettingsAction};
@@ -68,9 +69,6 @@ static STATE: Mutex<State> = Mutex::new(State {
 
 /// Which forwarding thread is current: one per engine, the last started.
 static WATCH: AtomicU64 = AtomicU64::new(0);
-
-/// Whether the status bar's busy line is this hook's.
-static SHOWING: AtomicBool = AtomicBool::new(false);
 
 fn state<T>(f: impl FnOnce(&mut State) -> T) -> T {
     f(&mut STATE.lock().unwrap_or_else(PoisonError::into_inner))
@@ -199,21 +197,12 @@ impl Throttle {
     }
 }
 
-/// Shows `progress` on the Exclude tab and the status bar.
+/// Shows `progress` on the Exclude tab and in the status bar's
+/// [`StatusPart::Rules`] slot (`None` clears that slot only, never the
+/// network's line).
 fn publish(live: LivePublisher, progress: &RulesProgress) {
     live.rules(tab_line(progress));
-    match status_line(progress) {
-        Some(text) => {
-            SHOWING.store(true, Ordering::Release);
-            window::set_status_activity(Some(text));
-        }
-        // Clears only its own line, not another part's.
-        None => {
-            if SHOWING.swap(false, Ordering::AcqRel) {
-                window::set_status_activity(None);
-            }
-        }
-    }
+    window::set_status_activity(StatusPart::Rules, status_line(progress));
 }
 
 /// Forwards `engine`'s reports, from a thread of their own, until the
@@ -474,7 +463,7 @@ mod tests {
                     added: 4,
                 }
                 && live_snapshot().applying.is_none()
-                && !SHOWING.load(Ordering::Acquire)
+                && window::status_activity_of(StatusPart::Rules).is_none()
         });
         let _ = fs::remove_dir_all(&dir);
     }
