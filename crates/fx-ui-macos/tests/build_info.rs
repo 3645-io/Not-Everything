@@ -144,7 +144,12 @@ fn about_panel_shows_the_label_and_build_number() {
     let cases = [
         (RELEASE, "0.2.0", "200", "Version 0.2.0 (200)"),
         (RC1, "0.2.0-RC-1", "200.1", "Version 0.2.0-RC-1 (200.1)"),
-        (BETA2, "0.3.0-beta-2", "300.2", "Version 0.3.0-beta-2 (300.2)"),
+        (
+            BETA2,
+            "0.3.0-beta-2",
+            "300.2",
+            "Version 0.3.0-beta-2 (300.2)",
+        ),
     ];
     for (build, application_version, number, shown) in cases {
         let about = build.about();

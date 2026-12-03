@@ -180,10 +180,12 @@ pub fn live_of(state: Option<UpdaterState>) -> crate::settings_pages::UpdatesLiv
             last_checked: None,
         };
     };
-    let last_checked = state.last_check.map(|t| match t.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
-        Err(e) => -i64::try_from(e.duration().as_secs()).unwrap_or(i64::MAX),
-    });
+    let last_checked = state
+        .last_check
+        .map(|t| match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+            Err(e) => -i64::try_from(e.duration().as_secs()).unwrap_or(i64::MAX),
+        });
     let shown = if state.checking {
         UpdatesState::Checking
     } else if state.last_failed {

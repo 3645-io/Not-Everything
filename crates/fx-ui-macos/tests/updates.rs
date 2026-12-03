@@ -18,11 +18,11 @@
 
 use fx_channel::Channel;
 use fx_ui_macos::bundle::bundle_version;
+use fx_ui_macos::settings_pages::{UpdatesLive, UpdatesState};
 use fx_ui_macos::updates::{
     CHECK_INTERVAL_SECONDS, PREVIEW_FEED_URL, PlistValue, PublicKeyError, RELEASE_FEED_URL,
     UpdaterState, feed_url, info_plist_entries, live_of, public_key_is_valid,
 };
-use fx_ui_macos::settings_pages::{UpdatesLive, UpdatesState};
 use std::time::{Duration, UNIX_EPOCH};
 
 /// A well-formed key (32 bytes, base64), not a real one.
