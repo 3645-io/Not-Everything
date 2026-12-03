@@ -17,7 +17,7 @@
 //! - [`SettingsLive`]: what the app reports back: the Exclude tab's applying
 //!   count, each network folder's state, the updater's state. Published with
 //!   `WinController::publish_settings_live`.
-//! - [`folder_rows`], [`network_rows`], [`network_status`], [`updates_rows`]
+//! - [`folder_rows`], [`network_rows`], [`network_status`], [`updates_row`]
 //!   and [`apply_text`]: the rows as the boards write them.
 
 #![forbid(unsafe_code)]
