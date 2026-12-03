@@ -80,8 +80,10 @@ impl BuildInfo {
     pub fn about(self) -> AboutVersion {
         AboutVersion {
             application_version: self.label(),
+            // The bundle's CFBundleVersion: 700, or 700.2 for a Preview
+            // build ([`crate::bundle::bundle_version`]).
             build: fx_channel::build_number(self.version)
-                .map(|n| n.to_string())
+                .map(|n| crate::bundle::bundle_version(self.channel, self.number, n))
                 .unwrap_or_default(),
         }
     }
@@ -105,7 +107,7 @@ pub struct ChannelTag {
 pub struct AboutVersion {
     /// `NSAboutPanelOptionApplicationVersion`: the label, `0.2.0-RC-1`.
     pub application_version: String,
-    /// `NSAboutPanelOptionVersion`: the build number, `200`; empty (the
+    /// `NSAboutPanelOptionVersion`: the bundle's build, `200` (a Preview build's adds its number: `200.1`); empty (the
     /// panel leaves it out) when the version can't be numbered.
     pub build: String,
 }

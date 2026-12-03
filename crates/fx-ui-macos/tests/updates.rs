@@ -20,8 +20,10 @@ use fx_channel::Channel;
 use fx_ui_macos::bundle::bundle_version;
 use fx_ui_macos::updates::{
     CHECK_INTERVAL_SECONDS, PREVIEW_FEED_URL, PlistValue, PublicKeyError, RELEASE_FEED_URL,
-    feed_url, info_plist_entries, public_key_is_valid,
+    UpdaterState, feed_url, info_plist_entries, live_of, public_key_is_valid,
 };
+use fx_ui_macos::settings_pages::{UpdatesLive, UpdatesState};
+use std::time::{Duration, UNIX_EPOCH};
 
 /// A well-formed key (32 bytes, base64), not a real one.
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
@@ -196,4 +198,57 @@ fn rc_2_is_newer_than_rc_1_by_sparkle_s_comparison() {
     let rc10 = bundle_version(Channel::Rc, 10, 700);
     assert!(parts(&rc2) > parts(&rc1));
     assert!(parts(&rc10) > parts(&rc2));
+}
+
+#[test]
+fn the_updates_tab_shows_the_updater_state() {
+    let at = Some(UNIX_EPOCH + Duration::from_secs(1_796_212_800));
+    let base = UpdaterState {
+        checking: false,
+        last_check: at,
+        last_failed: false,
+    };
+    // No updater: unavailable, with no time.
+    assert_eq!(
+        live_of(None),
+        UpdatesLive {
+            state: UpdatesState::Unavailable,
+            last_checked: None
+        }
+    );
+    // Up to date, with the time of the last check.
+    assert_eq!(
+        live_of(Some(base)),
+        UpdatesLive {
+            state: UpdatesState::UpToDate,
+            last_checked: Some(1_796_212_800)
+        }
+    );
+    // Never checked.
+    assert_eq!(
+        live_of(Some(UpdaterState::default())),
+        UpdatesLive {
+            state: UpdatesState::UpToDate,
+            last_checked: None
+        }
+    );
+    // A check running wins over an earlier failure.
+    let checking = UpdaterState {
+        checking: true,
+        last_failed: true,
+        ..base
+    };
+    assert_eq!(live_of(Some(checking)).state, UpdatesState::Checking);
+    // The last check failed.
+    let failed = UpdaterState {
+        last_failed: true,
+        ..base
+    };
+    assert_eq!(
+        live_of(Some(failed)),
+        UpdatesLive {
+            state: UpdatesState::CheckFailed,
+            last_checked: Some(1_796_212_800)
+        }
+    );
 }

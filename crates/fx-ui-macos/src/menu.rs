@@ -7,7 +7,8 @@
 //! Check for Updates… (only when the app has an updater: a build without
 //! Sparkle has no such item), a
 //! separator, Launch at Login (checked when enabled), Grant Full
-//! Disk Access… (only while access is not granted), a separator, Quit.
+//! Disk Access… (only while access is not granted), Rescan Network Folders
+//! (only while there is a network folder), a separator, Quit.
 //!
 //! The MVP is read-only: there is deliberately no delete, rename, move or
 //! trash action in [`MenuAction`].
@@ -33,18 +34,21 @@ pub enum MenuAction {
     ToggleLaunchAtLogin,
     /// Open the Full Disk Access page in System Settings.
     GrantFullDiskAccess,
+    /// Rescan every network folder now (shown while there is one).
+    RescanNetworkFolders,
     /// Quit the app.
     Quit,
 }
 
 impl MenuAction {
     /// Every menu action.
-    pub const ALL: FixedList<MenuAction, 6> = FixedList([
+    pub const ALL: FixedList<MenuAction, 7> = FixedList([
         MenuAction::ShowSearchWindow,
         MenuAction::ShowSettings,
         MenuAction::CheckForUpdates,
         MenuAction::ToggleLaunchAtLogin,
         MenuAction::GrantFullDiskAccess,
+        MenuAction::RescanNetworkFolders,
         MenuAction::Quit,
     ]);
 
@@ -56,6 +60,7 @@ impl MenuAction {
             MenuAction::CheckForUpdates => "Check for Updates\u{2026}",
             MenuAction::ToggleLaunchAtLogin => "Launch at Login",
             MenuAction::GrantFullDiskAccess => "Grant Full Disk Access\u{2026}",
+            MenuAction::RescanNetworkFolders => "Rescan Network Folders",
             MenuAction::Quit => "Quit",
         }
     }
@@ -76,6 +81,8 @@ pub struct MenuState {
     /// Whether the app has an updater (Sparkle loaded): Check for
     /// Updates… is left out of the menu without one.
     pub updates: bool,
+    /// Whether there is at least one network folder.
+    pub network_folders: bool,
 }
 
 /// One actionable menu item.
@@ -136,6 +143,11 @@ pub fn build_menu(state: &MenuState) -> Vec<MenuItem> {
     if state.access != AccessState::Granted {
         items.push(MenuItem::Action(MenuEntry::new(
             MenuAction::GrantFullDiskAccess,
+        )));
+    }
+    if state.network_folders {
+        items.push(MenuItem::Action(MenuEntry::new(
+            MenuAction::RescanNetworkFolders,
         )));
     }
     items.push(MenuItem::Separator);

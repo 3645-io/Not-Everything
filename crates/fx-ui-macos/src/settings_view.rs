@@ -578,6 +578,24 @@ pub mod layout {
             top
         }
 
+        /// A block `height` tall `gap` below the last one; returns its top.
+        pub fn put(&mut self, gap: f64, height: f64) -> f64 {
+            let top = self.y + gap;
+            self.y = top + height;
+            top
+        }
+
+        /// Where the next block would start before its gap: the bottom of
+        /// the last one.
+        pub fn cursor(&self) -> f64 {
+            self.y
+        }
+
+        /// Moves the cursor to `y` (past a rule and its padding).
+        pub fn set_cursor(&mut self, y: f64) {
+            self.y = y;
+        }
+
         /// The card's frame, with its bottom padding.
         pub fn frame(&self) -> Frame {
             Frame::new(
@@ -926,4 +944,424 @@ pub mod layout {
     pub fn window_height(top_bar: f64, sheet: f64, screen_height: f64) -> f64 {
         (top_bar + sheet).min(screen_height)
     }
+
+    // ------------------------------------------------------------- tabs
+
+    /// A tab's height (`.ne-tab`): the rim, 5 of padding, the 22-point
+    /// icon, the gap, the 14-point label line, 4 of padding and the rim.
+    pub const TAB_HEIGHT: f64 = 2.0 * metrics::SELECTED_BORDER
+        + metrics::TAB_PADDING[0]
+        + metrics::TAB_ICON
+        + metrics::TAB_GAP
+        + 14.0
+        + metrics::TAB_PADDING[2];
+
+    /// The top bar of the tabbed window (`.ne-topbar.ne-tabbed`): the title
+    /// row centred on the traffic lights as in [`top_bar`], then 6, the tab
+    /// row ([`TAB_HEIGHT`]) and 10.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct TabbedBar {
+        /// The bar's height.
+        pub height: f64,
+        /// The top of the 24-point title row.
+        pub title_top: f64,
+        /// The top of the tab row.
+        pub tabs_top: f64,
+    }
+
+    impl TabbedBar {
+        /// The top of the title's 20-point line, centred in its row.
+        pub fn title_line_top(&self) -> f64 {
+            self.title_top + (metrics::TITLE_ROW_HEIGHT - styles::WINDOW_TITLE.line_height) / 2.0
+        }
+    }
+
+    /// The tabbed top bar for traffic lights centred `lights_center` below
+    /// the window's top. With the board's lights (22 down) it is the
+    /// board's bar: 10 + 24 + 6 + 51 + 10 = 101.
+    pub fn tabbed_top_bar(lights_center: f64) -> TabbedBar {
+        let title_top = (lights_center - metrics::TITLE_ROW_HEIGHT / 2.0).max(0.0);
+        let tabs_top = title_top + metrics::TITLE_ROW_HEIGHT + metrics::TAB_BAR_TOP;
+        TabbedBar {
+            height: tabs_top + TAB_HEIGHT + metrics::TAB_BAR_BOTTOM,
+            title_top,
+            tabs_top,
+        }
+    }
+
+    /// A tab's width around a label `label_width` wide: at least
+    /// [`metrics::TAB_MIN_WIDTH`].
+    pub fn tab_width(label_width: f64) -> f64 {
+        let inner = label_width + metrics::TAB_PADDING[1] + metrics::TAB_PADDING[3];
+        (inner + 2.0 * metrics::SELECTED_BORDER).max(metrics::TAB_MIN_WIDTH)
+    }
+
+    /// The tabs' frames in a window `window_width` wide, labels
+    /// `label_widths` wide: [`metrics::TAB_BAR_GAP`] apart, centred, at the
+    /// tab row's top `top`.
+    pub fn tabs(window_width: f64, top: f64, label_widths: &[f64]) -> Vec<Frame> {
+        let widths: Vec<f64> = label_widths.iter().map(|&w| tab_width(w)).collect();
+        let gaps = widths.len().saturating_sub(1) as f64 * metrics::TAB_BAR_GAP;
+        let total = widths.iter().sum::<f64>() + gaps;
+        let mut x = (window_width - total) / 2.0;
+        widths
+            .into_iter()
+            .map(|w| {
+                let frame = Frame::new(x, top, w, TAB_HEIGHT);
+                x += w + metrics::TAB_BAR_GAP;
+                frame
+            })
+            .collect()
+    }
+
+    /// The boxes inside a tab: its icon, centred above its label line.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct TabContent {
+        /// The 22-point icon.
+        pub icon: Frame,
+        /// The label's 14-point line, as wide as the label.
+        pub label: Frame,
+    }
+
+    /// The boxes inside the tab at `tab` for a label `label_width` wide.
+    pub fn tab_content(tab: Frame, label_width: f64) -> TabContent {
+        let rim = metrics::SELECTED_BORDER;
+        let icon_top = tab.y + rim + metrics::TAB_PADDING[0];
+        let size = metrics::TAB_ICON;
+        TabContent {
+            icon: Frame::new(tab.x + (tab.width - size) / 2.0, icon_top, size, size),
+            label: Frame::new(
+                tab.x + (tab.width - label_width) / 2.0,
+                icon_top + size + metrics::TAB_GAP,
+                label_width,
+                14.0,
+            ),
+        }
+    }
+
+    // ------------------------------------------------------------ lists
+
+    /// A list row's height (`.ne-list-row`): the rim, 4 of padding and the
+    /// name's and path's lines (18 + 16), at least 44.
+    pub const LIST_ROW_HEIGHT: f64 = (2.0 * metrics::SELECTED_BORDER
+        + 2.0 * metrics::LIST_ROW_PADDING[0]
+        + styles::LIST_NAME.line_height
+        + styles::LIST_PATH.line_height)
+        .max(metrics::LIST_ROW_MIN_HEIGHT);
+
+    /// A list's height (`.ne-list`) with `rows` rows, or, with none, its
+    /// empty line.
+    pub fn list_height(rows: usize) -> f64 {
+        let inside = if rows == 0 {
+            metrics::LIST_EMPTY_HEIGHT
+        } else {
+            rows as f64 * LIST_ROW_HEIGHT + (rows - 1) as f64 * metrics::LIST_GAP
+        };
+        inside + 2.0 * metrics::LIST_PADDING
+    }
+
+    /// The rows' frames of a list at (`x`, `top`), `width` wide.
+    pub fn list_rows(x: f64, top: f64, width: f64, rows: usize) -> Vec<Frame> {
+        (0..rows)
+            .map(|n| {
+                Frame::new(
+                    x + metrics::LIST_PADDING,
+                    top + metrics::LIST_PADDING + n as f64 * (LIST_ROW_HEIGHT + metrics::LIST_GAP),
+                    width - 2.0 * metrics::LIST_PADDING,
+                    LIST_ROW_HEIGHT,
+                )
+            })
+            .collect()
+    }
+
+    /// The empty list's line of text: inside the padding, 16 from the sides,
+    /// centred in its 52 points.
+    pub fn list_empty_line(list: Frame, text_height: f64) -> Frame {
+        let top = list.y + metrics::LIST_PADDING;
+        Frame::new(
+            list.x + metrics::LIST_PADDING + metrics::LIST_EMPTY_PADDING_X,
+            top + (metrics::LIST_EMPTY_HEIGHT - text_height) / 2.0,
+            list.width - 2.0 * (metrics::LIST_PADDING + metrics::LIST_EMPTY_PADDING_X),
+            text_height,
+        )
+    }
+
+    /// The boxes inside a list row.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ListRowParts {
+        /// The 18-point glyph, centred.
+        pub glyph: Frame,
+        /// The name's line.
+        pub name: Frame,
+        /// The path's line, under the name.
+        pub path: Frame,
+        /// What the row says at its right: right-aligned, centred.
+        pub side: Frame,
+    }
+
+    /// The boxes inside `row` for a side `side_size` (width, height): the
+    /// glyph, the text column filling what is left (a gap of 10 on each
+    /// side of it) and the side.
+    pub fn list_row_parts(row: Frame, side_size: (f64, f64)) -> ListRowParts {
+        let inset = metrics::SELECTED_BORDER + metrics::LIST_ROW_PADDING[1];
+        let gap = metrics::LIST_ROW_GAP;
+        let glyph_size = metrics::GLYPH_SIZE;
+        let glyph_x = row.x + inset;
+        let text_x = glyph_x + glyph_size + gap;
+        let side_x = row.right() - inset - side_size.0;
+        let text_width = (side_x - gap - text_x).max(0.0);
+        let top = row.y + metrics::SELECTED_BORDER + metrics::LIST_ROW_PADDING[0];
+        let middle = row.y + row.height / 2.0;
+        ListRowParts {
+            glyph: Frame::new(glyph_x, middle - glyph_size / 2.0, glyph_size, glyph_size),
+            name: Frame::new(text_x, top, text_width, styles::LIST_NAME.line_height),
+            path: Frame::new(
+                text_x,
+                top + styles::LIST_NAME.line_height,
+                text_width,
+                styles::LIST_PATH.line_height,
+            ),
+            side: Frame::new(side_x, middle - side_size.1 / 2.0, side_size.0, side_size.1),
+        }
+    }
+
+    /// The + and − group (`.ne-pm`) at (`x`, `top`): the raised group and
+    /// its two buttons.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct PlusMinus {
+        /// The group's raised surface.
+        pub group: Frame,
+        /// The + button.
+        pub plus: Frame,
+        /// The − button.
+        pub minus: Frame,
+    }
+
+    /// The + and − group at (`x`, `top`).
+    pub fn plus_minus(x: f64, top: f64) -> PlusMinus {
+        let pad = metrics::PM_PADDING;
+        let (bw, bh) = metrics::PM_BUTTON;
+        PlusMinus {
+            group: Frame::new(x, top, 2.0 * pad + 2.0 * bw + pad, bh + 2.0 * pad),
+            plus: Frame::new(x + pad, top + pad, bw, bh),
+            minus: Frame::new(x + pad + bw + pad, top + pad, bw, bh),
+        }
+    }
+
+    /// The height of the bar under a list (`.ne-list-bar`): its tallest
+    /// part, the + and − group (28) at least.
+    pub fn list_bar_height(tallest: f64) -> f64 {
+        tallest.max(metrics::PM_BUTTON.1 + 2.0 * metrics::PM_PADDING)
+    }
+
+    /// The glyph inside a + or − button, centred.
+    pub fn pm_glyph(button: Frame) -> Frame {
+        let s = metrics::PM_GLYPH;
+        Frame::new(
+            button.x + (button.width - s) / 2.0,
+            button.y + (button.height - s) / 2.0,
+            s,
+            s,
+        )
+    }
+
+    /// The rule above the second list (`.ne-sub`): 16 below the last block,
+    /// 1 point, then 12 of padding.
+    pub fn sub_rule(x: f64, bottom: f64, width: f64) -> (Frame, f64) {
+        let top = bottom + metrics::SUB_TOP;
+        (
+            Frame::new(x, top, width, DIVIDER),
+            top + DIVIDER + metrics::SUB_PADDING_TOP,
+        )
+    }
+
+    /// An inline callout (`.callout.ne-callout-inline`) at (`x`, `top`),
+    /// `width` wide with text `text_height` tall: its frame and its text.
+    pub fn inline_callout(x: f64, top: f64, width: f64, text_height: f64) -> (Frame, Frame) {
+        let [py, px] = metrics::CALLOUT_INLINE_PADDING;
+        let frame = Frame::new(x, top, width, text_height + 2.0 * (py + 1.0));
+        let text = Frame::new(
+            x + 1.0 + px,
+            top + 1.0 + py,
+            width - 2.0 * (1.0 + px),
+            text_height,
+        );
+        (frame, text)
+    }
+
+    // --------------------------------------------------------- patterns
+
+    /// The patterns list's height (`.ne-patterns`) with `rows` rows.
+    pub fn patterns_height(rows: usize) -> f64 {
+        if rows == 0 {
+            return 0.0;
+        }
+        rows as f64 * metrics::PATTERN_HEIGHT
+            + (rows - 1) as f64 * metrics::LIST_GAP
+            + 2.0 * metrics::LIST_PADDING
+    }
+
+    /// The pattern rows' frames of a list at (`x`, `top`), `width` wide.
+    pub fn pattern_rows(x: f64, top: f64, width: f64, rows: usize) -> Vec<Frame> {
+        (0..rows)
+            .map(|n| {
+                Frame::new(
+                    x + metrics::LIST_PADDING,
+                    top + metrics::LIST_PADDING
+                        + n as f64 * (metrics::PATTERN_HEIGHT + metrics::LIST_GAP),
+                    width - 2.0 * metrics::LIST_PADDING,
+                    metrics::PATTERN_HEIGHT,
+                )
+            })
+            .collect()
+    }
+
+    /// The boxes inside a pattern row.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct PatternParts {
+        /// The pattern, in a 13-em column.
+        pub text: Frame,
+        /// What it matches.
+        pub meaning: Frame,
+        /// The remove button.
+        pub remove: Frame,
+    }
+
+    /// The boxes inside the pattern row `row`.
+    pub fn pattern_parts(row: Frame) -> PatternParts {
+        let [pad_right, pad_left] = metrics::PATTERN_PADDING;
+        let gap = metrics::PATTERN_GAP;
+        let size = metrics::PATTERN_REMOVE;
+        let middle = row.y + row.height / 2.0;
+        let remove = Frame::new(
+            row.right() - pad_right - size,
+            middle - size / 2.0,
+            size,
+            size,
+        );
+        let text_x = row.x + pad_left;
+        let line = styles::PATTERN_TEXT.line_height;
+        let meaning_x = text_x + metrics::PATTERN_COLUMN + gap;
+        PatternParts {
+            text: Frame::new(text_x, middle - line / 2.0, metrics::PATTERN_COLUMN, line),
+            meaning: Frame::new(
+                meaning_x,
+                middle - styles::PATTERN_MEANING.line_height / 2.0,
+                (remove.x - gap - meaning_x).max(0.0),
+                styles::PATTERN_MEANING.line_height,
+            ),
+            remove,
+        }
+    }
+
+    /// The Add row (`.ne-add`): the field, the Add button and the ? button.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct AddRow {
+        /// The text field.
+        pub field: Frame,
+        /// The Add button.
+        pub add: Frame,
+        /// The ? button.
+        pub help: Frame,
+    }
+
+    /// The Add row at (`x`, `top`), `width` wide, for an Add button
+    /// `add_size` (width, height).
+    pub fn add_row(x: f64, top: f64, width: f64, add_size: (f64, f64)) -> AddRow {
+        let gap = metrics::ADD_GAP;
+        let height = metrics::FIELD_HEIGHT.max(add_size.1);
+        let help_size = metrics::HELP_SIZE;
+        let help = Frame::new(
+            x + width - help_size,
+            top + (height - help_size) / 2.0,
+            help_size,
+            help_size,
+        );
+        let add = Frame::new(
+            help.x - gap - add_size.0,
+            top + (height - add_size.1) / 2.0,
+            add_size.0,
+            add_size.1,
+        );
+        AddRow {
+            field: Frame::new(x, top, add.x - gap - x, metrics::FIELD_HEIGHT),
+            add,
+            help,
+        }
+    }
+
+    /// A pop-up button's size (`.btn.ne-popup`) around a label `label_width`
+    /// wide: padding 12 on the left and 10 on the right of the chevron.
+    pub fn popup_size(label_width: f64) -> (f64, f64) {
+        let [py, px] = metrics::BUTTON_PADDING;
+        (
+            2.0 * BUTTON_BORDER
+                + px
+                + label_width
+                + metrics::POPUP_GAP
+                + metrics::POPUP_CHEVRON
+                + metrics::POPUP_PADDING_RIGHT,
+            styles::BUTTON.line_height + 2.0 * (py + BUTTON_BORDER),
+        )
+    }
+
+    /// The label and the chevron inside the pop-up button at `button`.
+    pub fn popup_parts(button: Frame, label_width: f64) -> (Frame, Frame) {
+        let left = button.x + BUTTON_BORDER + metrics::BUTTON_PADDING[1];
+        let chevron = metrics::POPUP_CHEVRON;
+        (
+            Frame::new(
+                left,
+                button.y + BUTTON_BORDER + metrics::BUTTON_PADDING[0],
+                label_width,
+                styles::BUTTON.line_height,
+            ),
+            Frame::new(
+                left + label_width + metrics::POPUP_GAP,
+                button.y + (button.height - chevron) / 2.0,
+                chevron,
+                chevron,
+            ),
+        )
+    }
+
+    /// A text field's line of text inside `field` (padding `pad_x` beside
+    /// the 1-point edge), `line` tall and centred.
+    pub fn field_text(field: Frame, pad_x: f64, line: f64) -> Frame {
+        Frame::new(
+            field.x + 1.0 + pad_x,
+            field.y + (field.height - line) / 2.0,
+            (field.width - 2.0 * (1.0 + pad_x)).max(0.0),
+            line,
+        )
+    }
+
+    // ------------------------------------------------- network and more
+
+    /// The progress bar and its text (`.ne-progress`) at (`x`, `top`): the
+    /// 180 × 10 track centred on the 18-point text line, then the text
+    /// 10 after it. Returns the track, the text and the height.
+    pub fn progress(x: f64, top: f64) -> (Frame, Frame, f64) {
+        let line = styles::SETTING_NOTE.line_height;
+        let track = Frame::new(
+            x,
+            top + (line - metrics::PROGRESS_HEIGHT) / 2.0,
+            metrics::PROGRESS_WIDTH,
+            metrics::PROGRESS_HEIGHT,
+        );
+        let text_x = x + metrics::PROGRESS_WIDTH + metrics::PROGRESS_GAP;
+        (track, Frame::new(text_x, top, 0.0, line), line)
+    }
+
+    /// The space above the progress bar in the status row.
+    pub const PROGRESS_TOP: f64 = 10.0;
+
+    /// A spinner (`.ne-spin`) centred on a line `line` tall at (`x`, `top`).
+    pub fn spinner(x: f64, top: f64, line: f64) -> Frame {
+        let side = metrics::SPINNER.0;
+        Frame::new(x, top + (line - side) / 2.0, side, side)
+    }
+
+    /// The gap between a spinner and its text in the Updates row's name.
+    pub const SPINNER_TEXT_GAP: f64 = 10.0;
 }

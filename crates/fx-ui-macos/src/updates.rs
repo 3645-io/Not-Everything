@@ -166,3 +166,33 @@ pub struct UpdaterState {
     /// check shows no window for it, only this.
     pub last_failed: bool,
 }
+
+/// What the Updates tab shows for the updater's state: `None` (no updater in
+/// this app) is `Unavailable`; a running check is `Checking`; otherwise a
+/// failed last check is `CheckFailed` and anything else `UpToDate` (an update
+/// that was found is Sparkle's window's business). The last check's time is
+/// in Unix seconds.
+pub fn live_of(state: Option<UpdaterState>) -> crate::settings_pages::UpdatesLive {
+    use crate::settings_pages::{UpdatesLive, UpdatesState};
+    let Some(state) = state else {
+        return UpdatesLive {
+            state: UpdatesState::Unavailable,
+            last_checked: None,
+        };
+    };
+    let last_checked = state.last_check.map(|t| match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        Err(e) => -i64::try_from(e.duration().as_secs()).unwrap_or(i64::MAX),
+    });
+    let shown = if state.checking {
+        UpdatesState::Checking
+    } else if state.last_failed {
+        UpdatesState::CheckFailed
+    } else {
+        UpdatesState::UpToDate
+    };
+    UpdatesLive {
+        state: shown,
+        last_checked,
+    }
+}

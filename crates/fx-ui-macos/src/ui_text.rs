@@ -111,8 +111,8 @@ pub const SYNTAX_EXAMPLES: [SyntaxExample; 6] = [
         meaning: "Modified this week",
     },
     SyntaxExample {
-        query: "size:>10mb",
-        meaning: "Larger than 10 MB",
+        query: "size:>=10mb",
+        meaning: "10 MB or larger",
     },
     SyntaxExample {
         query: "path:Finance",

@@ -585,3 +585,149 @@ fn the_reset_link_sits_under_the_caption() {
     let row = card.row(63.0, (76.0, 22.0));
     assert_eq!(layout::recorder_box(row.control).y, 60.0 + 20.5 - 5.0);
 }
+
+// ----------------------------------------------------- the 0.7 tabs' boxes
+
+fn f(x: f64, y: f64, w: f64, h: f64) -> Frame {
+    Frame::new(x, y, w, h)
+}
+
+/// The board's tab bar: 10 + the 24-point title row + 6 + a 51-point tab +
+/// 10 = 101, with the traffic lights 22 down.
+#[test]
+fn the_tabbed_top_bar_is_101_points() {
+    assert_eq!(layout::TAB_HEIGHT, 51.0);
+    let bar = layout::tabbed_top_bar(22.0);
+    assert_eq!(bar.title_top, 10.0);
+    assert_eq!(bar.tabs_top, 40.0);
+    assert_eq!(bar.height, 101.0);
+    assert_eq!(bar.title_line_top(), 12.0);
+    // Lights that sit lower move the whole bar.
+    assert_eq!(layout::tabbed_top_bar(26.0).height, 105.0);
+}
+
+#[test]
+fn tabs_are_76_wide_at_least_and_centred_4_apart() {
+    assert_eq!(layout::tab_width(44.0), 76.0);
+    assert_eq!(layout::tab_width(62.0), 86.0);
+    let tabs = layout::tabs(640.0, 40.0, &[44.0, 41.0, 46.0, 62.0, 45.0]);
+    let widths: Vec<f64> = tabs.iter().map(|t| t.width).collect();
+    assert_eq!(widths, [76.0, 76.0, 76.0, 86.0, 76.0]);
+    let total: f64 = widths.iter().sum::<f64>() + 16.0;
+    assert_eq!(tabs[0].x, (640.0 - total) / 2.0);
+    assert_eq!(tabs[1].x, tabs[0].right() + 4.0);
+    assert!(tabs.iter().all(|t| t.y == 40.0 && t.height == 51.0));
+    let last = tabs.last().unwrap();
+    assert!((last.right() - (640.0 + total) / 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_tab_holds_its_icon_over_its_label() {
+    let content = layout::tab_content(f(100.0, 40.0, 76.0, 51.0), 44.0);
+    // Rim 2 + padding 5, then the 22-point icon, 2, the 14-point label.
+    assert_eq!(content.icon, f(127.0, 47.0, 22.0, 22.0));
+    assert_eq!(content.label, f(116.0, 71.0, 44.0, 14.0));
+}
+
+#[test]
+fn a_list_is_as_tall_as_its_rows() {
+    assert_eq!(layout::LIST_ROW_HEIGHT, 46.0);
+    assert_eq!(layout::list_height(0), 60.0);
+    assert_eq!(layout::list_height(1), 54.0);
+    assert_eq!(layout::list_height(3), 4.0 + 3.0 * 46.0 + 2.0 * 2.0 + 4.0);
+    let rows = layout::list_rows(32.0, 100.0, 576.0, 2);
+    assert_eq!(rows[0], f(36.0, 104.0, 568.0, 46.0));
+    assert_eq!(rows[1], f(36.0, 152.0, 568.0, 46.0));
+    let empty = layout::list_empty_line(f(32.0, 100.0, 576.0, 60.0), 18.0);
+    assert_eq!(empty, f(52.0, 121.0, 536.0, 18.0));
+}
+
+#[test]
+fn a_list_row_holds_a_glyph_two_lines_and_a_side() {
+    let row = f(36.0, 104.0, 568.0, 46.0);
+    let parts = layout::list_row_parts(row, (0.0, 16.0));
+    assert_eq!(parts.glyph, f(48.0, 118.0, 18.0, 18.0));
+    // The text column starts 10 after the glyph and ends 10 before the
+    // (empty) side, which is 12 in from the row's edge.
+    assert_eq!(
+        parts.name,
+        f(76.0, 110.0, 568.0 - 12.0 - 12.0 - 18.0 - 10.0 - 10.0, 18.0)
+    );
+    assert_eq!(parts.path, f(76.0, 128.0, parts.name.width, 16.0));
+    assert_eq!(parts.side, f(592.0, 119.0, 0.0, 16.0));
+    let tagged = layout::list_row_parts(row, (100.0, 18.0));
+    assert_eq!(tagged.side, f(492.0, 118.0, 100.0, 18.0));
+    assert_eq!(tagged.name.width, parts.name.width - 100.0);
+}
+
+#[test]
+fn the_plus_and_minus_group_is_66_by_28() {
+    let pm = layout::plus_minus(32.0, 200.0);
+    assert_eq!(pm.group, f(32.0, 200.0, 66.0, 28.0));
+    assert_eq!(pm.plus, f(34.0, 202.0, 30.0, 24.0));
+    assert_eq!(pm.minus, f(66.0, 202.0, 30.0, 24.0));
+    assert_eq!(layout::pm_glyph(pm.plus), f(42.0, 207.0, 14.0, 14.0));
+    assert_eq!(layout::list_bar_height(18.0), 28.0);
+    assert_eq!(layout::list_bar_height(36.0), 36.0);
+}
+
+#[test]
+fn the_second_list_sits_under_a_rule() {
+    let (rule, below) = layout::sub_rule(32.0, 300.0, 576.0);
+    assert_eq!(rule, f(32.0, 316.0, 576.0, 1.0));
+    assert_eq!(below, 329.0);
+}
+
+#[test]
+fn an_inline_callout_wraps_its_text_in_22_points() {
+    let (frame, text) = layout::inline_callout(32.0, 400.0, 576.0, 18.0);
+    assert_eq!(frame, f(32.0, 400.0, 576.0, 40.0));
+    assert_eq!(text, f(45.0, 411.0, 550.0, 18.0));
+}
+
+#[test]
+fn pattern_rows_have_a_182_point_column_and_a_remove_button() {
+    assert_eq!(layout::patterns_height(0), 0.0);
+    assert_eq!(layout::patterns_height(1), 44.0);
+    assert_eq!(layout::patterns_height(5), 5.0 * 36.0 + 4.0 * 2.0 + 8.0);
+    let rows = layout::pattern_rows(32.0, 100.0, 576.0, 2);
+    assert_eq!(rows[0], f(36.0, 104.0, 568.0, 36.0));
+    assert_eq!(rows[1].y, 142.0);
+    let parts = layout::pattern_parts(rows[0]);
+    assert_eq!(parts.text, f(46.0, 112.0, 182.0, 20.0));
+    assert_eq!(parts.remove, f(574.0, 109.0, 26.0, 26.0));
+    assert_eq!(parts.meaning, f(240.0, 113.0, 574.0 - 12.0 - 240.0, 18.0));
+}
+
+#[test]
+fn the_add_row_has_a_field_a_button_and_a_help_button() {
+    let row = layout::add_row(32.0, 300.0, 576.0, (50.0, 36.0));
+    assert_eq!(row.help, f(580.0, 304.0, 28.0, 28.0));
+    assert_eq!(row.add, f(522.0, 300.0, 50.0, 36.0));
+    assert_eq!(row.field, f(32.0, 300.0, 482.0, 36.0));
+}
+
+#[test]
+fn a_popup_button_is_a_button_with_a_chevron() {
+    // Border 2 + padding 12 + label + 6 + 14 + padding 10 + border 2.
+    assert_eq!(layout::popup_size(90.0), (136.0, 36.0));
+    let (label, chevron) = layout::popup_parts(f(100.0, 50.0, 136.0, 36.0), 90.0);
+    assert_eq!(label, f(114.0, 58.0, 90.0, 20.0));
+    assert_eq!(chevron, f(210.0, 61.0, 14.0, 14.0));
+    let text = layout::field_text(f(10.0, 20.0, 76.0, 36.0), 10.0, 20.0);
+    assert_eq!(text, f(21.0, 28.0, 54.0, 20.0));
+}
+
+#[test]
+fn the_progress_bar_and_the_spinner() {
+    let (track, text, height) = layout::progress(32.0, 200.0);
+    assert_eq!(track, f(32.0, 204.0, 180.0, 10.0));
+    assert_eq!(text.x, 222.0);
+    assert_eq!(height, 18.0);
+    assert_eq!(layout::PROGRESS_TOP, 10.0);
+    assert_eq!(
+        layout::spinner(32.0, 100.0, 22.0),
+        f(32.0, 104.0, 14.0, 14.0)
+    );
+    assert_eq!(layout::SPINNER_TEXT_GAP, 10.0);
+}

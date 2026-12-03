@@ -36,6 +36,7 @@ usage: fx-ui-macos [--root PATH] [--synthetic N] [--page-cost-ms MS] [--autoscro
                    [--gate-probe OUT | --summon-probe OUT | --sort-probe OUT]
                    [--data-dir DIR] [--window hidden|search] [--query TEXT]
                    [--update-feed URL]
+                   [--settings-tab TAB] [--settings-demo NAME]
 
   --root PATH         folder or volume to index (default /)
   --synthetic N       show N synthetic rows instead of an index (for measuring)
@@ -55,6 +56,11 @@ usage: fx-ui-macos [--root PATH] [--synthetic N] [--page-cost-ms MS] [--autoscro
   --data-dir DIR      keep the stores and settings in DIR, an existing folder,
                       instead of the app's data folder; register no global
                       hotkey and no login item
+  --settings-tab TAB  open Settings on TAB (general, exclude, network, appearance
+                      or updates) in the background, and print its window number
+  --settings-demo NAME
+                      fill Settings with the boards' demo data in the state NAME
+                      (see settings_demo.rs); with --settings-tab, the tab wins
   --window hidden|search
                       start hidden as Escape hides the window, or showing the
                       search --query TEXT, then run until quit or SIGTERM (not
@@ -309,6 +315,24 @@ impl AppArgs {
                 "--sort-probe" => out.sort_probe = Some(output_path(&arg, it.next())?),
                 #[cfg(feature = "measure")]
                 "--data-dir" => out.data_dir = Some(existing_folder(&arg, it.next())?),
+                #[cfg(feature = "measure")]
+                "--settings-tab" => {
+                    let value = it.next().unwrap_or_default();
+                    if crate::settings_pages::SettingsTab::parse(&value).is_none() {
+                        return Err(AppArgsError::new(format!(
+                            "--settings-tab needs general, exclude, network, appearance or updates, got {value:?}"
+                        )));
+                    }
+                    measure_settings::set_tab(value);
+                }
+                #[cfg(feature = "measure")]
+                "--settings-demo" => {
+                    let value = it.next().unwrap_or_default();
+                    if value.is_empty() {
+                        return Err(AppArgsError::new("--settings-demo needs a name"));
+                    }
+                    measure_settings::set_demo(value);
+                }
                 #[cfg(feature = "measure")]
                 "--window" => {
                     let value = it.next().unwrap_or_default();
@@ -584,4 +608,28 @@ fn fnv1a(bytes: &[u8]) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+/// The Settings window's measurement options (`--settings-tab`,
+/// `--settings-demo`), kept here for the window to read at start.
+#[cfg(feature = "measure")]
+pub mod measure_settings {
+    use std::sync::OnceLock;
+
+    static TAB: OnceLock<String> = OnceLock::new();
+    static DEMO: OnceLock<String> = OnceLock::new();
+
+    pub(super) fn set_tab(tab: String) {
+        let _ = TAB.set(tab);
+    }
+
+    pub(super) fn set_demo(demo: String) {
+        let _ = DEMO.set(demo);
+    }
+
+    /// The tab and demo asked for, if either was.
+    pub fn requested() -> Option<(Option<String>, Option<String>)> {
+        let (tab, demo) = (TAB.get().cloned(), DEMO.get().cloned());
+        (tab.is_some() || demo.is_some()).then_some((tab, demo))
+    }
 }

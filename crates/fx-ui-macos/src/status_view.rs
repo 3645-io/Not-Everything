@@ -76,6 +76,9 @@ pub struct StatusInput<'a> {
     /// An error to show (Launch at Login failed, the protected folders
     /// can't be indexed).
     pub error: Option<&'a str>,
+    /// A busy line from the app (a network folder rescanning, folder rules
+    /// being applied): it takes the place of "Up to date" while it lasts.
+    pub activity: Option<&'a str>,
 }
 
 impl Default for StatusInput<'_> {
@@ -96,6 +99,7 @@ impl Default for StatusInput<'_> {
             banner_shown: false,
             note: None,
             error: None,
+            activity: None,
         }
     }
 }
@@ -260,6 +264,12 @@ fn index(input: &StatusInput<'_>) -> IndexSlot {
                 text: format!("Indexing\u{2026} {count}"),
                 progress: None,
             },
+        };
+    }
+    if let Some(text) = input.activity {
+        return IndexSlot::Indexing {
+            text: text.to_owned(),
+            progress: None,
         };
     }
     match input.search_time {
