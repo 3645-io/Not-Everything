@@ -6,8 +6,9 @@
 //! shows it and nothing else indexes it) at a mount point the test names.
 //! [`DiskImage::detach`] detaches it, and waits up to [`DETACH_PATIENCE`]
 //! while the volume is busy: on GitHub's runners a test's image was now and
-//! then still busy when the test detached it (12–13 Nov), and `hdiutil`
-//! sometimes failed there with no message at all (4 Dec). Dropping a
+//! then still busy when the test detached it (12–13 Nov), and a volume was
+//! unmounted with its image left attached (4 Dec), which it then detaches
+//! by the image's device. Dropping a
 //! still-attached image detaches it with `-force`, so a failing test never
 //! leaves a volume mounted.
 //!
@@ -134,15 +135,42 @@ fn failed(cmd: &Command, out: &Output) -> io::Error {
 }
 
 /// Whether a failed `hdiutil detach` is worth trying again: the volume was
-/// busy, or the command failed with status 1 and said nothing, as it did on
-/// GitHub's runners on 4 Dec 2026 (twice in a row, for an APFS and an exFAT
-/// image, in tests that passed on the same code in other runs). A failure
-/// that says why is final.
+/// busy, or the command failed with status 1 and said nothing. With
+/// `-quiet`, status 1 is what a detach gets for several failures, among
+/// them a volume unmounted while its disk stays attached (on GitHub's
+/// runners on 4 Dec 2026, twice in a row); [`DiskImage::detach`] handles
+/// that one by the image's device. A failure that says why is final.
 fn worth_retrying(out: &Output) -> bool {
     let message = String::from_utf8_lossy(&out.stderr);
     out.status.code() == Some(EBUSY)
         || message.contains("Resource busy")
         || (out.status.code() == Some(1) && message.trim().is_empty())
+}
+
+/// The whole-disk device (`/dev/diskN`) that `hdiutil info`'s listing
+/// gives for `image`, if it lists the image as attached.
+fn device_in_info(info: &str, image: &Path) -> Option<String> {
+    let image = image.to_string_lossy();
+    let mut ours = false;
+    for line in info.lines() {
+        if let Some(rest) = line.strip_prefix("image-path") {
+            ours = rest
+                .trim_start()
+                .strip_prefix(':')
+                .is_some_and(|path| path.trim() == image);
+        } else if line.starts_with("====") {
+            ours = false;
+        } else if ours && line.starts_with("/dev/disk") {
+            return line.split_whitespace().next().map(str::to_string);
+        }
+    }
+    None
+}
+
+/// The whole-disk device of `image`, if it is attached.
+fn attached_device(image: &Path) -> Option<String> {
+    let out = Command::new("hdiutil").arg("info").output().ok()?;
+    device_in_info(&String::from_utf8_lossy(&out.stdout), image)
 }
 
 /// Whether a volume is mounted at `path`: it sits on another device than
@@ -253,10 +281,12 @@ impl DiskImage {
     /// saying why, it tries again, after pauses growing from 50 to 800 ms,
     /// for up to [`DETACH_PATIENCE`]; when it detached only after a retry,
     /// it says so on stderr, even in a test that passes, with what held the
-    /// volume. A failed try after which nothing is mounted at the mount
-    /// point any more counts as detached, also with a line on stderr. It
-    /// never forces the detach: a volume that stays busy is a test (or an
-    /// app) keeping a disk from being ejected, and fails.
+    /// volume. When a try fails and nothing is mounted at the mount point
+    /// any more but the image is still attached (the volume was unmounted
+    /// and its disk not ejected), it goes on with the image's device, and
+    /// says so on stderr; when the image is not attached either, it fails
+    /// at once. It never forces the detach: a volume that stays busy is a
+    /// test (or an app) keeping a disk from being ejected, and fails.
     ///
     /// # Errors
     ///
@@ -274,13 +304,25 @@ impl DiskImage {
         let mut pause = FIRST_PAUSE;
         let mut held_by = None;
         let mut tries = 0;
+        let mut device: Option<String> = None;
         loop {
             let mut cmd = Command::new("hdiutil");
-            cmd.args(["detach", "-quiet"]).arg(&self.mount_point);
+            cmd.args(["detach", "-quiet"]);
+            match &device {
+                Some(device) => cmd.arg(device),
+                None => cmd.arg(&self.mount_point),
+            };
             let out = cmd.output()?;
             tries += 1;
             if out.status.success() {
                 self.attached = false;
+                if let Some(device) = &device {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "{}: unmounted with its image still attached, detached by {device} at try {tries}",
+                        self.mount_point.display()
+                    );
+                }
                 if let Some(held_by) = held_by {
                     // Written to stderr itself, past the test harness's
                     // capture (which takes only `eprintln!`), so a CI log
@@ -295,15 +337,23 @@ impl DiskImage {
                 }
                 return Ok(());
             }
-            if !is_mount_point(&self.mount_point) {
-                self.attached = false;
-                let _ = writeln!(
-                    io::stderr(),
-                    "{}: hdiutil detach failed ({}) at try {tries}, but nothing is mounted there any more; counted as detached",
-                    self.mount_point.display(),
-                    out.status
-                );
-                return Ok(());
+            if device.is_none() && !is_mount_point(&self.mount_point) {
+                // Nothing is mounted there: the volume was unmounted with
+                // its disk left attached, or the image was detached behind
+                // this helper's back, which fails.
+                match attached_device(&self.image) {
+                    Some(found) => {
+                        device = Some(found);
+                        continue;
+                    }
+                    None => {
+                        return Err(io::Error::other(format!(
+                            "{}; nothing is mounted at {} and the image is not attached",
+                            failed(&cmd, &out),
+                            self.mount_point.display()
+                        )));
+                    }
+                }
             }
             if !worth_retrying(&out) {
                 return Err(failed(&cmd, &out));
@@ -345,6 +395,12 @@ impl Drop for DiskImage {
                 .args(["detach", "-quiet", "-force"])
                 .arg(&self.mount_point)
                 .output();
+            if let Some(device) = attached_device(&self.image) {
+                let _ = Command::new("hdiutil")
+                    .args(["detach", "-quiet", "-force"])
+                    .arg(device)
+                    .output();
+            }
         }
         let _ = std::fs::remove_file(&self.image);
     }
@@ -430,6 +486,45 @@ mod tests {
             "hdiutil: detach failed - No such file or directory"
         )));
         assert!(!worth_retrying(&output(2, "")));
+    }
+
+    /// `hdiutil info`'s listing, shortened, with two images attached.
+    const INFO: &str = "framework       : 703.40.2
+driver          : 703.40.2
+================================================
+image-path      : /Users/me/scratch/a/img.dmg
+image-alias     : /Users/me/scratch/a/img.dmg
+image-type      : read/write
+process ID      : 101
+/dev/disk4\tGUID_partition_scheme\t
+/dev/disk4s1\t7C3457EF-0000-11AA-AA11-00306543ECAC\t
+/dev/disk5\tEF57347C-0000-11AA-AA11-00306543ECAC\t
+/dev/disk5s1\t41504653-0000-11AA-AA11-00306543ECAC\t/Users/me/scratch/a/mnt
+================================================
+image-path      : /Users/me/scratch/b/img.dmg
+image-alias     : /Users/me/scratch/b/img.dmg
+image-type      : read/write
+process ID      : 102
+/dev/disk6\tFDisk_partition_scheme\t
+/dev/disk6s1\tDOS_FAT_32\t
+";
+
+    #[test]
+    fn the_device_is_the_whole_disk_of_the_named_image() {
+        let a = Path::new("/Users/me/scratch/a/img.dmg");
+        let b = Path::new("/Users/me/scratch/b/img.dmg");
+        assert_eq!(device_in_info(INFO, a).as_deref(), Some("/dev/disk4"));
+        assert_eq!(device_in_info(INFO, b).as_deref(), Some("/dev/disk6"));
+    }
+
+    #[test]
+    fn an_image_not_listed_has_no_device() {
+        let c = Path::new("/Users/me/scratch/c/img.dmg");
+        assert_eq!(device_in_info(INFO, c), None);
+        assert_eq!(device_in_info("", c), None);
+        // A path that only starts like a listed one is another image.
+        let a_prefix = Path::new("/Users/me/scratch/a/img");
+        assert_eq!(device_in_info(INFO, a_prefix), None);
     }
 
     #[test]

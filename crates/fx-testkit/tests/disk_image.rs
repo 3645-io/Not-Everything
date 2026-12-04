@@ -10,7 +10,12 @@
 //!   last error, which says the volume is busy and which of the test's own
 //!   processes holds it, so a test that keeps a volume busy (or an app
 //!   that keeps a user from ejecting a disk) is not hidden.
-//! - Any other failure fails at once.
+//! - A volume that was unmounted while its image stayed attached is
+//!   detached by the image's device. On GitHub's runners `hdiutil detach`
+//!   by mount point failed with status 1 and no message (4 Dec 2026), as it
+//!   does when the volume is unmounted but the disk is not ejected.
+//! - Any other failure fails at once, a volume whose image was detached
+//!   behind the helper's back included.
 //!
 //! Where `hdiutil` cannot make or attach images, the tests skip.
 
@@ -111,4 +116,36 @@ fn a_detach_that_fails_for_another_reason_fails_at_once() {
         "retried a failure that wasn't a busy volume for {:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn a_volume_unmounted_but_still_attached_is_detached_by_its_device() {
+    let scratch = Scratch::new("detach-unmounted").expect("scratch");
+    let Some(mut img) = attach(&scratch, "a_volume_unmounted_but_still_attached") else {
+        return;
+    };
+    // Unmounted behind the helper's back, the disk left attached: a detach
+    // by the mount point then fails with status 1 and no message.
+    let out = Command::new("diskutil")
+        .arg("unmount")
+        .arg(img.mount_point())
+        .output()
+        .expect("diskutil runs");
+    assert!(out.status.success(), "the volume unmounts: {out:?}");
+    let image = scratch.path().join("img.dmg");
+    assert!(attached(&image), "the image is still attached");
+    img.detach().expect("detached by the image's device");
+    assert!(!img.is_attached());
+    assert!(!attached(&image), "the image is no longer attached");
+}
+
+/// Whether `hdiutil info` lists `image` as attached.
+fn attached(image: &std::path::Path) -> bool {
+    let out = Command::new("hdiutil")
+        .arg("info")
+        .output()
+        .expect("hdiutil runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .any(|l| l.starts_with("image-path") && l.ends_with(&*image.to_string_lossy()))
 }
