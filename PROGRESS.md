@@ -400,6 +400,7 @@
 | 2.26 | A smaller index file (45 bytes per file) | Later, not scheduled | Added 2026-11-14 (owner) |
 | 2.27 | A faster engine search (S1 on an M1) | Not started | Added 2026-11-14 (owner) |
 | 2.28 | The size example says what it matches (`size:>=10mb`) | Done (`feature/0.7-settings`, for 0.7.0) | Added 2026-11-15 (owner). The no-matches screen's example is `size:>=10mb`, "10 MB or larger" |
+| 2.29 | Include and exclude folders | Done (`feature/2.29-folder-rules`, for 0.7.0) | Added 2026-12-02 (owner). Settings' Exclude tab: folders left out, folders inside them added back, names left out by pattern (a simplified gitignore syntax) and seven built-in profiles. A change applies in place while search keeps working, and the index records its rule set, so going back to 0.6.0 after setting rules rebuilds the index once |
 | 3.1 | `fx-fs-windows` enumerator (`FSCTL_ENUM_USN_DATA`) | Not started | |
 | 3.2 | USN journal change source and resume cursor | Not started | |
 | 3.3 | Windows service, named-pipe `fx-ipc`, client signature check | Not started | |
