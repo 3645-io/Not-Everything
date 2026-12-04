@@ -411,7 +411,8 @@ impl Engine {
 
     /// Whether the Mac is on an expensive network (a personal hotspot, a
     /// cellular link): scheduled rescans wait for another network while it
-    /// is; Rescan Now doesn't. The app reports it.
+    /// is; Rescan Now doesn't. The app doesn't report it yet, so the engine
+    /// treats every network as cheap.
     pub fn set_expensive_network(&self, expensive: bool) {
         if let Some(net) = self.net() {
             net.folders().set_expensive(expensive);

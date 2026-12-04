@@ -40,7 +40,8 @@ pub const RETRY_AFTER_FAILURE: i64 = 30 * 60;
 /// looking again: a monotonic timer doesn't count the time the Mac sleeps.
 pub const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The hours Settings offers for [`Schedule::Every`].
+/// Common intervals, in hours, for [`Schedule::Every`]. Settings offers 1,
+/// 2, 6 and 12 (`fx-ui-macos`'s `network_folder::EVERY_HOURS`).
 pub const EVERY_HOURS_CHOICES: [u32; 6] = [1, 2, 4, 6, 12, 24];
 
 /// The longest interval [`Schedule::every`] accepts: a week.

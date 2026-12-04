@@ -20,7 +20,7 @@ Timings are local measurements on an Apple M4 Pro running macOS 27, written in C
 
 - **Core:** names in one contiguous buffer with parent pointers, a multithreaded `memchr` scan, pre-sorted orders, and an index file loaded by mmap with the change cursor in its header.
 - **macOS MVP:** a resident app (Dock icon, its own menu bar and a menu-bar item) with an AppKit UI through `objc2` (view-based `NSTableView`) plus an `es`-style CLI. Shipped signed with Developer ID and notarized.
-- **Later ports:** Windows uses an elevated indexer service on the USN journal with a Win32 virtual ListView. Ubuntu uses a privileged fanotify daemon with a GTK4 UI. Network drive search and indexing follows in a later release. The Windows and Ubuntu ports will go live in the future, with no set date.
+- **Later ports:** Windows uses an elevated indexer service on the USN journal with a Win32 virtual ListView. Ubuntu uses a privileged fanotify daemon with a GTK4 UI. Network folders on macOS come in 0.7.0; Windows and Ubuntu shares follow with their ports. The Windows and Ubuntu ports will go live in the future, with no set date.
 - **Open source:** MIT for the project with Apache-2.0 for designated subcomponents, a distinct product name, and a written clean-room policy.
 
 **Not possible on macOS:** an MFT-style bulk read (the raw disk is root-only), the Mac App Store, Endpoint Security without an Apple-granted entitlement, kqueue watching of a whole disk, seeing changes other machines make on SMB/NFS shares, and a first-ever full index in under 2 s.
@@ -122,7 +122,7 @@ The macOS product must therefore treat the first full index as a one-time, progr
 
 **Permissions.** Apple's guidance is to try the access and handle errors, because the privacy database "is not considered API" ([Developer Forums 114452](https://developer.apple.com/forums/thread/114452)). The usual pattern is to probe a known FDA-only file, then deep-link to the Full Disk Access settings pane. Apple's 2 Oct 2026 note says FDA will need "very explicit user action", with no version or API given ([Apple Developer News](https://developer.apple.com/news/?id=p6zjojqw)). Keep onboarding behind an abstraction.
 
-**Volumes.** The root merges the sealed System volume with the Data volume through firmlinks. Walk `/` and skip mount points (detected with `ATTR_DIR_MOUNTSTATUS`, not device IDs), or walk each volume and rewrite paths. Network volumes come in a release after 1.0, kept fresh by rescans.
+**Volumes.** The root merges the sealed System volume with the Data volume through firmlinks. Walk `/` and skip mount points (detected with `ATTR_DIR_MOUNTSTATUS`, not device IDs), or walk each volume and rewrite paths. Network folders come in 0.7.0 (runs 6.1 and 6.2): opt-in, walked on a thread of their own that the disk scanner never enters, and kept fresh by scheduled rescans.
 
 **Cloud files.** Listing a not-downloaded folder can trigger a download. The scanner must switch off materialization with `setiopolicy_np` and never recurse into cloud-only folders ([TN3150](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files.md)).
 
@@ -434,10 +434,10 @@ Gate passed on 13 Nov 2026 on the M4 Pro, warm and after a reboot (`docs/gates/p
 
 ### Phase 6: network drives (macOS in 0.7.0)
 
-- [ ] SMB and NFS shares can be added as opt-in index locations, scanned in full when mounted
-- [ ] Scheduled and on-demand rescans keep shares fresh; the interval is configurable
-- [ ] A rescan never blocks search; results from the last scan stay visible until it finishes
-- [ ] A share that goes offline keeps its last index, hidden from results until it is mounted again (owner, 2 Dec 2026)
+- [ ] SMB, NFS, AFP and WebDAV shares can be added as opt-in index locations, scanned in full when added and when a rescan is due (macOS in 0.7.0)
+- [ ] Scheduled and on-demand rescans keep shares fresh; the interval is configurable (macOS in 0.7.0)
+- [ ] A rescan never blocks search; results from the last scan stay visible until it finishes (macOS in 0.7.0)
+- [ ] A share that goes offline keeps its last index, hidden from results until it is mounted again (owner, 2 Dec 2026; macOS in 0.7.0)
 - [ ] Windows adds `ReadDirectoryChangesW` (64 KB network buffer) on top of rescans; Ubuntu uses rescans
 
 ## Runs: one session each
@@ -538,7 +538,7 @@ Gate passed on 13 Nov 2026 on the M4 Pro, warm and after a reboot (`docs/gates/p
 | 6 | macOS process model | Startup feel vs complexity and FDA inheritance | Single resident menu-bar app for the MVP |  |
 | 7 | Apple's announced FDA tightening | Onboarding may break in a 27.x or 28 release | Permission probe behind a trait; keep a non-FDA mode; test every beta |  |
 | 8 | Default index scope | Whole disk vs home folder | Whole boot volume including Library and `node_modules`; skip consent-prompt folders until FDA; exclusion presets |  |
-| 9 | External, FAT and network volumes | Top user request; weak event guarantees | External APFS/HFS+ on; FAT/exFAT rescanned on mount; network drives in a later release (Phase 6) |  |
+| 9 | External, FAT and network volumes | Top user request; weak event guarantees | External APFS/HFS+ on; FAT/exFAT rescanned on mount; network folders opt-in and rescanned on a schedule (Phase 6; macOS in 0.7.0) |  |
 | 10 | Cloud-only files | Accidental downloads, hangs, prompts | Names only; never recurse into cloud-only folders |  |
 | 11 | Regex dialect | Everything uses PCRE; Rust `regex` lacks look-around | Use `regex`, document differences, add PCRE only on demand |  |
 | 12 | Syntax target | 1.5 has hundreds of functions | 1.4 core plus 1.5 comparison and range grammar |  |
