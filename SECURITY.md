@@ -25,5 +25,10 @@ Once you grant Full Disk Access, the index holds the names of files in the folde
 protects, such as Desktop, Documents, Downloads and Mail. The app therefore creates its data
 folder and the files in it readable only by your user account.
 
+Network folders are opt-in: the app indexes a folder on a share only after you add it on the
+Network tab in Settings, and only while macOS has the share mounted. It lists the share's
+folders when you add one and at each rescan you schedule or ask for; it never opens, reads or
+downloads a file there, never mounts a share and never asks for or keeps a password.
+
 Releases and release candidates are signed with a Developer ID and notarized by Apple;
 `SHA256SUMS.txt` on each lists the files' checksums.

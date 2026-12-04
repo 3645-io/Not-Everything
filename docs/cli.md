@@ -40,6 +40,7 @@ with `-export-*`:
   `/Volumes` (APFS, Mac OS Extended, FAT and exFAT). A drive that was
   ejected stays in the saved index as offline, but its files are left out
   of the results until it is connected again.
+- Items in the network folders the app indexes are not listed yet.
 - There is no option to delete, rename, move or trash a file.
 
 ## Which store is read
