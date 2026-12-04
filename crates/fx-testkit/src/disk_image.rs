@@ -6,7 +6,8 @@
 //! shows it and nothing else indexes it) at a mount point the test names.
 //! [`DiskImage::detach`] detaches it, and waits up to [`DETACH_PATIENCE`]
 //! while the volume is busy: on GitHub's runners a test's image was now and
-//! then still busy when the test detached it (12–13 Nov). Dropping a
+//! then still busy when the test detached it (12–13 Nov), and `hdiutil`
+//! sometimes failed there with no message at all (4 Dec). Dropping a
 //! still-attached image detaches it with `-force`, so a failing test never
 //! leaves a volume mounted.
 //!
@@ -20,7 +21,8 @@ use std::process::{Command, Output};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long [`DiskImage::detach`] keeps trying while the volume is busy.
+/// How long [`DiskImage::detach`] keeps trying while the volume is busy or
+/// `hdiutil` fails without saying why.
 pub const DETACH_PATIENCE: Duration = Duration::from_secs(5);
 
 /// The first pause between two tries of a busy detach; each pause doubles,
@@ -131,10 +133,29 @@ fn failed(cmd: &Command, out: &Output) -> io::Error {
     ))
 }
 
-/// Whether a failed `hdiutil detach` found the volume busy.
-fn busy(out: &Output) -> bool {
+/// Whether a failed `hdiutil detach` is worth trying again: the volume was
+/// busy, or the command failed with status 1 and said nothing, as it did on
+/// GitHub's runners on 4 Dec 2026 (twice in a row, for an APFS and an exFAT
+/// image, in tests that passed on the same code in other runs). A failure
+/// that says why is final.
+fn worth_retrying(out: &Output) -> bool {
+    let message = String::from_utf8_lossy(&out.stderr);
     out.status.code() == Some(EBUSY)
-        || String::from_utf8_lossy(&out.stderr).contains("Resource busy")
+        || message.contains("Resource busy")
+        || (out.status.code() == Some(1) && message.trim().is_empty())
+}
+
+/// Whether a volume is mounted at `path`: it sits on another device than
+/// its parent folder. A missing path is not a mount point; the root is.
+fn is_mount_point(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(here) = std::fs::metadata(path) else {
+        return false;
+    };
+    match path.parent() {
+        None => true,
+        Some(parent) => std::fs::metadata(parent).is_ok_and(|up| up.dev() != here.dev()),
+    }
 }
 
 /// The processes of this user with a file open on the volume mounted at
@@ -228,16 +249,18 @@ impl DiskImage {
     }
 
     /// Detaches the image (a no-op when it is not attached). While the
-    /// volume is busy (a file is open on it) it tries again, after pauses
-    /// growing from 50 to 800 ms, for up to [`DETACH_PATIENCE`]; when it
-    /// detached only after a retry, it says so on stderr, even in a test
-    /// that passes, with what held the volume. It never forces the detach:
-    /// a volume that stays busy is a test (or an app) keeping a disk from
-    /// being ejected, and fails.
+    /// volume is busy (a file is open on it), or `hdiutil` fails without
+    /// saying why, it tries again, after pauses growing from 50 to 800 ms,
+    /// for up to [`DETACH_PATIENCE`]; when it detached only after a retry,
+    /// it says so on stderr, even in a test that passes, with what held the
+    /// volume. A failed try after which nothing is mounted at the mount
+    /// point any more counts as detached, also with a line on stderr. It
+    /// never forces the detach: a volume that stays busy is a test (or an
+    /// app) keeping a disk from being ejected, and fails.
     ///
     /// # Errors
     ///
-    /// `hdiutil detach` failed for another reason than a busy volume, at
+    /// `hdiutil detach` failed and said why (other than a busy volume), at
     /// once, or the volume was still busy after [`DETACH_PATIENCE`]: the
     /// error gives the last try's exit status and message and, for a busy
     /// volume, this user's processes that held it. The image stays marked
@@ -272,7 +295,17 @@ impl DiskImage {
                 }
                 return Ok(());
             }
-            if !busy(&out) {
+            if !is_mount_point(&self.mount_point) {
+                self.attached = false;
+                let _ = writeln!(
+                    io::stderr(),
+                    "{}: hdiutil detach failed ({}) at try {tries}, but nothing is mounted there any more; counted as detached",
+                    self.mount_point.display(),
+                    out.status
+                );
+                return Ok(());
+            }
+            if !worth_retrying(&out) {
                 return Err(failed(&cmd, &out));
             }
             // Who holds it, looked up at the first busy try and the last:
@@ -357,4 +390,60 @@ impl Drop for Scratch {
 /// `--nocapture` and in a failing run's output).
 pub fn skip(test: &str, why: &dyn std::fmt::Display) {
     eprintln!("{test}: skipped, no disk images here: {why}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    fn output(code: i32, stderr: &str) -> Output {
+        Output {
+            status: ExitStatus::from_raw(code << 8),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_busy_volume_is_tried_again() {
+        assert!(worth_retrying(&output(EBUSY, "")));
+        assert!(worth_retrying(&output(
+            1,
+            "hdiutil: couldn't unmount \"disk4\" - Resource busy"
+        )));
+    }
+
+    #[test]
+    fn a_failure_with_no_message_is_tried_again() {
+        // GitHub's runners, 4 Dec 2026: `hdiutil detach -quiet` exited 1 and
+        // said nothing, for an APFS and an exFAT image.
+        assert!(worth_retrying(&output(1, "")));
+        assert!(worth_retrying(&output(1, " \n")));
+    }
+
+    #[test]
+    fn a_failure_that_says_why_is_not_tried_again() {
+        assert!(!worth_retrying(&output(
+            1,
+            "hdiutil: detach failed - No such file or directory"
+        )));
+        assert!(!worth_retrying(&output(2, "")));
+    }
+
+    #[test]
+    fn a_folder_is_a_mount_point_only_when_a_volume_is_mounted_there() {
+        let scratch = Scratch::new("mount-point-check").expect("scratch");
+        assert!(!is_mount_point(scratch.path()), "a plain folder");
+        assert!(
+            !is_mount_point(&scratch.path().join("missing")),
+            "a missing folder"
+        );
+        assert!(
+            is_mount_point(Path::new("/dev")),
+            "devfs is mounted at /dev"
+        );
+        assert!(is_mount_point(Path::new("/")), "the root");
+    }
 }
