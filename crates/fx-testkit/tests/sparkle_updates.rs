@@ -121,7 +121,10 @@ fn the_upload_is_one_marked_function() {
     let end = start + text[start..].find("\nstep ").unwrap();
     for call in ["put-object", "head-object"] {
         let at = text.find(call).unwrap();
-        assert!(start < at && at < end, "{call} is outside the marked section");
+        assert!(
+            start < at && at < end,
+            "{call} is outside the marked section"
+        );
     }
     assert_eq!(
         text.matches("aws ").count(),
@@ -666,7 +669,11 @@ fn publishing_stops_when_the_bucket_cannot_be_asked() {
         &[("FAKE_AWS_HEAD_FAILS", "1")],
     );
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("cannot ask the bucket"), "{}", text(&out));
+    assert!(
+        text(&out).contains("cannot ask the bucket"),
+        "{}",
+        text(&out)
+    );
     assert!(!rig.log().contains("aws put"), "{}", rig.log());
 }
 
