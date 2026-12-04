@@ -5,7 +5,7 @@ Every change that ships is measured before its pull request against the metrics 
 - `scripts/perf-check.sh --tier quick|pr|rc --out <new dir>` runs the measurements and writes `summary.md`.
 - `fx-bench perf-compare` judges them against `docs/gates/perf-baseline.toml`: one table per metric with its key, its target on the measuring Mac and on the slowest supported Mac, any known gap, its tiers and its baseline.
 - The targets are the owner's of 14 Nov 2026: what makes the app feel instant and light on the slowest Mac it supports, from perception and resource research, set out in the owner's targets document.
-- The baseline is 0.6.0, the latest release, from its release candidates' rc tier on the M4 Pro (24 GB, macOS 27) with a warm cache. It is shown beside every value, and judges only the quick tier and any metric without a target. It moves only at a release.
+- The baseline is 0.7.0, the latest release, from its release candidates' rc tier on the M4 Pro (24 GB, macOS 27) with a warm cache. It is shown beside every value, and judges only the quick tier and any metric without a target. It moves only at a release.
 - The pr tier runs its background phases under file activity and the rc tier without, so the background metrics (B1 to B6, M1 and M2) also carry a `pr_baseline`, shown at the pr tier. It is still 0.5.0's, measured at the pr tier on 14 Nov 2026.
 
 ## Tiers
