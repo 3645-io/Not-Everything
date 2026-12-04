@@ -1,0 +1,21 @@
+# The public half of the key that signs Not-Everything's updates.
+#
+# The app trusts exactly this key: it is written into every release's and
+# release candidate's Info.plist (SUPublicEDKey), and Sparkle installs only
+# an update, and reads only a feed, signed with the matching private key.
+# The public key is not a secret and belongs in the repository; the private
+# key stays in the owner's login keychain (back it up: if it is lost,
+# installed copies can't verify any later update).
+#
+# To set it, run Sparkle's generate_keys once (scripts/fetch-sparkle.sh
+# unpacks Sparkle; bin/generate_keys stores the private key in the login
+# keychain and prints the public one), and put the 44-character line it
+# prints below, with no quotes. While no key is here, scripts/release-macos.sh
+# refuses a release and a release candidate (a beta has no updater and needs
+# none), and make_bundle refuses to put Sparkle in a bundle.
+#
+# Once set, never change it without a plan: apps built with the old key
+# refuse updates signed with the new one, so every user would install the
+# next version by hand.
+
+T5i2aPf43cavgcyHIQ59ON7idUUGft/nFvI7Fxny+O4=

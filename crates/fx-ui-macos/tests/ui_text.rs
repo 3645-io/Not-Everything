@@ -82,7 +82,7 @@ fn the_no_matches_state() {
         [
             ("ext:pdf", "Files with this extension"),
             ("dm:thisweek", "Modified this week"),
-            ("size:>10mb", "Larger than 10 MB"),
+            ("size:>=10mb", "10 MB or larger"),
             ("path:Finance", "Matches the full path, not only the name"),
             ("report|summary", "Either word"),
             ("\"tax return\"", "The words together, in this order"),
@@ -110,16 +110,15 @@ fn every_syntax_example_parses_to_what_it_says() {
         panic!("dm:thisweek is a function")
     };
     assert_eq!(dm.name(), "dm");
-    let Node::Function(Filter::Size(size)) = parsed("size:>10mb") else {
-        panic!("size:>10mb is a size test")
-    };
     // A written "10mb" stands for the sizes that read as 10 MB at whole-MB
-    // precision (10 MiB up to 11 MiB - 1, fx-query's size buckets), so
-    // ">10mb" starts at 11 MiB.
-    assert!(size.matches_bytes(11 * 1_048_576));
-    assert!(size.matches_bytes(500 * 1_048_576));
-    assert!(!size.matches_bytes(11 * 1_048_576 - 1));
-    assert!(!size.matches_bytes(1_048_576));
+    // precision (10 MiB up to 11 MiB - 1, fx-query's size buckets): ">10mb"
+    // would start at 11 MiB, so the example says ">=10mb". The search
+    // itself is checked in tests/syntax_examples.rs.
+    let Node::Function(Filter::Size(size)) = parsed("size:>=10mb") else {
+        panic!("size:>=10mb is a size test")
+    };
+    assert!(size.matches_bytes(10 * 1_048_576));
+    assert!(!size.matches_bytes(10 * 1_048_576 - 1));
     let Node::Term(path) = parsed("path:Finance") else {
         panic!("path:Finance is a term")
     };
@@ -257,6 +256,6 @@ fn the_settings_footnote() {
     };
     assert_eq!(
         settings_view::footnote(rc),
-        "Not-Everything Preview 0.3.0-RC-1 (300) \u{b7} 3645"
+        "Not-Everything Preview 0.3.0-RC-1 (300.1) \u{b7} 3645"
     );
 }

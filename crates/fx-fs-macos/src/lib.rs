@@ -29,7 +29,14 @@
 //!   the external APFS, HFS+, FAT and exFAT volumes in `/Volumes` too (run
 //!   2.4); every other mount point is listed but not entered, and network
 //!   mounts are never entered. `fsevents::volumes_source` watches the
-//!   external volumes and reports their mounts and unmounts.
+//!   external volumes and reports their mounts and unmounts. A network
+//!   share is known by its server and share ([`volumes::ShareIdentity`]),
+//!   wherever it is mounted, and a folder the user added on one by
+//!   [`volumes::NetworkFolder`] (runs 6.1 and 6.2).
+//! * [`network`] walks a folder on a network share: on a reader thread of
+//!   its own at the background class, one listing at a time, with a
+//!   watchdog on every read, so a share that stops answering ends the walk
+//!   instead of hanging it; `MacPathStat` never stats a path on a share.
 //! * [`firmlinks`] parses `/usr/share/firmlinks` and folds
 //!   `/System/Volumes/Data/...` paths onto their canonical `/` form, so the
 //!   Data volume is never indexed twice.
@@ -48,6 +55,7 @@ pub mod cloud;
 pub mod fda;
 pub mod firmlinks;
 pub mod fsevents;
+pub mod network;
 pub mod volumes;
 
 #[cfg(target_os = "macos")]

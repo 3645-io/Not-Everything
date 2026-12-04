@@ -28,6 +28,28 @@
 //! An excluded directory gives [`Verdict::SkipSubtree`]; an excluded file
 //! gives [`Verdict::SkipEntry`].
 //!
+//! # Folder rules (run 2.29)
+//!
+//! [`ExclusionConfig::added_back`] lists folders inside excluded folders
+//! that are indexed again, and [`ExclusionConfig::patterns`] holds the
+//! user's name patterns (a simplified gitignore, see
+//! [`parse_pattern`](crate::parse_pattern)); the app builds both, with the
+//! excluded folders, from a [`FolderRules`](crate::FolderRules). The
+//! deepest folder rule wins ([`Exclusions::folder_state`]): an entry
+//! inside an excluded folder is included again when an added-back folder
+//! at least as deep holds it. The folders on the path down to an
+//! added-back folder are emitted and descended into
+//! ([`FolderState::PathOnly`]) so the walker can reach it, reading only
+//! them; their other contents stay out. An excluded folder and an
+//! added-back folder at the same path: the exclusion wins. Patterns win
+//! over added-back folders.
+//!
+//! A walker asks [`Exclusions::check`] (or [`Exclusions::decide`], which
+//! also says whether a pattern was the reason) before descending. A change
+//! source reports one path out of walk order, whose folders above may be
+//! excluded too: [`Exclusions::path_verdict`] checks the patterns on every
+//! folder of the path below the index root.
+//!
 //! # Path matching
 //!
 //! Excluded folders and include-only roots match by path component, so
@@ -79,7 +101,11 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+use std::sync::Arc;
+
 use regex::{RegexBuilder, RegexSet, RegexSetBuilder};
+
+use crate::pattern::{PatternError, PatternSet};
 
 /// What to leave out of the index. [`Default`] excludes nothing.
 ///
@@ -105,6 +131,13 @@ pub struct ExclusionConfig {
     pub wildcard_patterns: Vec<String>,
     /// Regex patterns searched in the entry name.
     pub regex_patterns: Vec<String>,
+    /// Folders inside [`excluded_folders`](Self::excluded_folders) that are
+    /// indexed again (run 2.29). The deepest folder rule wins; see the
+    /// module documentation.
+    pub added_back: Vec<PathBuf>,
+    /// Folder-rule name patterns (run 2.29), a simplified gitignore: see
+    /// [`parse_pattern`](crate::parse_pattern).
+    pub patterns: Vec<String>,
     /// Match names and paths case-sensitively. Off by default, as APFS is
     /// case-insensitive by default.
     ///
@@ -164,6 +197,13 @@ pub enum ExclusionError {
         /// The config field holding the empty path.
         field: &'static str,
     },
+    /// A folder-rule pattern is invalid (run 2.29).
+    InvalidPattern {
+        /// The offending pattern, as given.
+        pattern: String,
+        /// What is wrong with it.
+        error: PatternError,
+    },
     /// The patterns are valid one by one but too large to compile together.
     TooComplex {
         /// Which pattern list is too large.
@@ -185,6 +225,9 @@ impl fmt::Display for ExclusionError {
             ExclusionError::EmptyFolder { field } => {
                 write!(f, "empty path in {field}")
             }
+            ExclusionError::InvalidPattern { pattern, error } => {
+                write!(f, "invalid pattern {pattern:?}: {error}")
+            }
             ExclusionError::TooComplex { field, source } => {
                 write!(f, "{field} too large to compile: {source}")
             }
@@ -197,6 +240,7 @@ impl std::error::Error for ExclusionError {
         match self {
             ExclusionError::InvalidRegex { source, .. }
             | ExclusionError::TooComplex { source, .. } => Some(source),
+            ExclusionError::InvalidPattern { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -209,16 +253,77 @@ pub struct Exclusions {
     exclude_hidden: bool,
     exclude_system: bool,
     case_sensitive: bool,
-    /// Excluded folders as component lists (folded when case-insensitive).
-    excluded_folders: Vec<Vec<String>>,
-    /// Include-only roots as component lists (folded when case-insensitive).
-    include_only: Vec<Vec<String>>,
+    /// Nothing to check: every entry is included.
+    trivial: bool,
+    /// Excluded folders.
+    excluded_folders: Vec<FolderRule>,
+    /// Folders added back inside excluded ones (run 2.29).
+    added_back: Vec<FolderRule>,
+    /// Include-only roots.
+    include_only: Vec<FolderRule>,
     /// Wildcards without `/`, matched against the name.
     name_wildcards: Option<RegexSet>,
     /// Wildcards with `/`, matched against the full path.
     path_wildcards: Option<RegexSet>,
     /// User regexes, searched in the name.
     name_regexes: Option<RegexSet>,
+    /// Folder-rule patterns (run 2.29).
+    patterns: Option<Arc<PatternSet>>,
+}
+
+/// Where an entry stands with the folder rules alone (excluded and
+/// added-back folders, run 2.29); see [`Exclusions::folder_state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FolderState {
+    /// No excluded folder holds it, or an added-back folder deeper than
+    /// the deepest excluded folder holding it does.
+    Included,
+    /// Inside an excluded folder, on the path down to a folder added back
+    /// below it: emitted and descended into, so a walker can reach the
+    /// added-back folder, while its other contents stay out.
+    PathOnly,
+    /// Left out with the excluded folder holding it.
+    LeftOut,
+}
+
+/// Why [`Exclusions::decide`] left an entry out (or didn't).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Cause {
+    /// Not left out.
+    Included,
+    /// Its hidden or system flag.
+    Flags,
+    /// A folder rule: an excluded folder, or outside the include-only
+    /// roots.
+    Folder,
+    /// A name or path pattern (wildcard, regex or folder-rule pattern).
+    Pattern,
+}
+
+/// The answer for one path checked out of walk order, from
+/// [`Exclusions::path_verdict`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PathVerdict {
+    /// The path is indexed.
+    Included,
+    /// A folder rule leaves it out (an excluded folder, or outside the
+    /// include-only roots).
+    LeftOut,
+    /// A pattern leaves it out: it matches the entry at this path (the
+    /// path itself, or the highest folder above it that a pattern
+    /// matches), the one a walker would have skipped.
+    Pruned(PathBuf),
+}
+
+/// One folder rule: a path, as names and, when every name is ASCII, as
+/// bytes compared directly.
+#[derive(Debug, Clone)]
+struct FolderRule {
+    /// The path's names, folded when matching ignores case.
+    comps: Vec<String>,
+    /// `/a/b` (`/` for the root), folded, when the path is absolute and
+    /// ASCII.
+    bytes: Option<Box<[u8]>>,
 }
 
 /// How a path relates to a folder rule.
@@ -233,11 +338,12 @@ enum Relation {
 }
 
 impl Exclusions {
-    /// Compiles `cfg`. An invalid regex or wildcard, or an empty folder
-    /// path, is an error.
+    /// Compiles `cfg`. An invalid regex, wildcard or pattern, or an empty
+    /// folder path, is an error.
     pub fn new(cfg: ExclusionConfig) -> Result<Exclusions, ExclusionError> {
         let cs = cfg.case_sensitive;
         let excluded_folders = folder_rules(&cfg.excluded_folders, cs, "excluded_folders")?;
+        let added_back = folder_rules(&cfg.added_back, cs, "added_back")?;
         let include_only = folder_rules(&cfg.include_only, cs, "include_only")?;
 
         let mut name_wc = Vec::new();
@@ -267,16 +373,43 @@ impl Exclusions {
                 })?;
         }
 
-        Ok(Exclusions {
+        let patterns = PatternSet::new(&cfg.patterns, cs)
+            .map_err(|(pattern, error)| ExclusionError::InvalidPattern { pattern, error })?;
+        let patterns = (!patterns.is_empty()).then(|| Arc::new(patterns));
+
+        let mut ex = Exclusions {
             exclude_hidden: cfg.exclude_hidden,
             exclude_system: cfg.exclude_system,
             case_sensitive: cs,
+            trivial: false,
             excluded_folders,
+            added_back,
             include_only,
             name_wildcards: build_set(&name_wc, cs, true, "wildcard_patterns")?,
             path_wildcards: build_set(&path_wc, cs, true, "wildcard_patterns")?,
             name_regexes: build_set(&cfg.regex_patterns, cs, false, "regex_patterns")?,
-        })
+            patterns,
+        };
+        ex.trivial = !ex.exclude_hidden
+            && !ex.exclude_system
+            && ex.excluded_folders.is_empty()
+            && ex.include_only.is_empty()
+            && !ex.has_name_rules();
+        Ok(ex)
+    }
+
+    /// Whether nothing is left out: every entry is included. A walker can
+    /// skip asking.
+    pub fn is_empty(&self) -> bool {
+        self.trivial
+    }
+
+    /// Whether any wildcard, regex or folder-rule pattern is set.
+    fn has_name_rules(&self) -> bool {
+        self.name_wildcards.is_some()
+            || self.path_wildcards.is_some()
+            || self.name_regexes.is_some()
+            || self.patterns.is_some()
     }
 
     /// Decides what to do with one entry.
@@ -291,6 +424,23 @@ impl Exclusions {
         hidden: bool,
         system: bool,
     ) -> Verdict {
+        self.decide(path, name, is_dir, hidden, system).0
+    }
+
+    /// [`check`](Self::check), also saying why an entry is left out: a
+    /// walker records the entries a pattern pruned, so removing the
+    /// pattern can bring exactly those back.
+    pub fn decide(
+        &self,
+        path: &Path,
+        name: &str,
+        is_dir: bool,
+        hidden: bool,
+        system: bool,
+    ) -> (Verdict, Cause) {
+        if self.trivial {
+            return (Verdict::Include, Cause::Included);
+        }
         let skip = if is_dir {
             Verdict::SkipSubtree
         } else {
@@ -298,8 +448,10 @@ impl Exclusions {
         };
 
         if (self.exclude_hidden && hidden) || (self.exclude_system && system) {
-            return skip;
+            return (skip, Cause::Flags);
         }
+
+        let fast = fast_bytes(path);
 
         // Include-only first: outside every root is a skip either way.
         let mut traverse_only = false;
@@ -307,7 +459,7 @@ impl Exclusions {
             let mut ancestor = false;
             let mut inside = false;
             for root in &self.include_only {
-                match self.relation(path, root) {
+                match self.relation(path, fast, root) {
                     Relation::Inside => {
                         inside = true;
                         break;
@@ -320,46 +472,169 @@ impl Exclusions {
                 if ancestor && is_dir {
                     traverse_only = true;
                 } else {
-                    return skip;
+                    return (skip, Cause::Folder);
                 }
             }
         }
 
-        if self
-            .excluded_folders
-            .iter()
-            .any(|f| self.relation(path, f) == Relation::Inside)
-        {
-            return skip;
+        if self.folder_state_with(path, fast) == FolderState::LeftOut {
+            return (skip, Cause::Folder);
         }
 
+        if self.has_name_rules() && self.name_rules_match(path, name, is_dir) {
+            return (skip, Cause::Pattern);
+        }
+
+        if traverse_only {
+            (Verdict::TraverseOnly, Cause::Included)
+        } else {
+            (Verdict::Include, Cause::Included)
+        }
+    }
+
+    /// Whether a wildcard, regex or folder-rule pattern matches the entry
+    /// `name` at `path`.
+    fn name_rules_match(&self, path: &Path, name: &str, is_dir: bool) -> bool {
         if let Some(set) = &self.name_wildcards {
             if set.is_match(name) {
-                return skip;
+                return true;
             }
         }
         if let Some(set) = &self.name_regexes {
             if set.is_match(name) {
-                return skip;
+                return true;
             }
         }
+        if self.path_wildcards.is_none() && self.patterns.is_none() {
+            return false;
+        }
+        let full = path.to_string_lossy();
         if let Some(set) = &self.path_wildcards {
-            if set.is_match(&path.to_string_lossy()) {
-                return skip;
+            if set.is_match(&full) {
+                return true;
             }
         }
+        if let Some(patterns) = &self.patterns {
+            if patterns.matches(&full, name, is_dir) {
+                return true;
+            }
+        }
+        false
+    }
 
-        if traverse_only {
-            Verdict::TraverseOnly
-        } else {
-            Verdict::Include
+    /// Whether a folder-rule pattern ([`ExclusionConfig::patterns`])
+    /// matches the entry `name`, a folder when `is_dir`. `path` gives the
+    /// entry's full path; it is called at most once, and only when a
+    /// pattern with a `/` could match `name`. Folder rules and the other
+    /// settings are not checked.
+    ///
+    /// For a writer that checks every name of an index against patterns
+    /// just added (run 2.29) without building every entry's path.
+    pub fn pattern_matches(
+        &self,
+        name: &str,
+        is_dir: bool,
+        path: &mut dyn FnMut() -> PathBuf,
+    ) -> bool {
+        match &self.patterns {
+            Some(patterns) => patterns.matches_lazy(name, is_dir, &mut || {
+                Cow::Owned(path().to_string_lossy().into_owned())
+            }),
+            None => false,
         }
     }
 
-    /// How `path` relates to the folder rule `rule` (a component list).
-    fn relation(&self, path: &Path, rule: &[String]) -> Relation {
+    /// Where `path` stands with the excluded and added-back folders alone:
+    /// the deepest folder rule holding it wins, an exclusion winning a tie.
+    /// See [`FolderState`].
+    pub fn folder_state(&self, path: &Path) -> FolderState {
+        self.folder_state_with(path, fast_bytes(path))
+    }
+
+    fn folder_state_with(&self, path: &Path, fast: Option<&[u8]>) -> FolderState {
+        if self.excluded_folders.is_empty() {
+            return FolderState::Included;
+        }
+        let mut deepest = None;
+        for rule in &self.excluded_folders {
+            if self.relation(path, fast, rule) == Relation::Inside {
+                deepest = deepest.max(Some(rule.comps.len()));
+            }
+        }
+        let Some(depth) = deepest else {
+            return FolderState::Included;
+        };
+        let mut path_only = false;
+        for rule in &self.added_back {
+            if rule.comps.len() <= depth {
+                continue;
+            }
+            match self.relation(path, fast, rule) {
+                Relation::Inside => return FolderState::Included,
+                Relation::Ancestor => path_only = true,
+                Relation::Unrelated => {}
+            }
+        }
+        if path_only {
+            FolderState::PathOnly
+        } else {
+            FolderState::LeftOut
+        }
+    }
+
+    /// Checks one path out of walk order, such as a path a change source
+    /// reported: the folder rules on the whole path, and the patterns on
+    /// the entry and on every folder above it that lies below `root` (the
+    /// index root: neither it nor the folders above it are entries a
+    /// walker checks). `is_dir` tells whether the entry itself is a
+    /// folder. The hidden and system flags are not checked: the flags of
+    /// the folders above the entry are not known here.
+    pub fn path_verdict(&self, root: &Path, path: &Path, is_dir: bool) -> PathVerdict {
+        if self.trivial {
+            return PathVerdict::Included;
+        }
+        let fast = fast_bytes(path);
+        if !self.include_only.is_empty()
+            && !self
+                .include_only
+                .iter()
+                .any(|r| self.relation(path, fast, r) == Relation::Inside)
+        {
+            return PathVerdict::LeftOut;
+        }
+        if self.folder_state_with(path, fast) == FolderState::LeftOut {
+            return PathVerdict::LeftOut;
+        }
+        if !self.has_name_rules() {
+            return PathVerdict::Included;
+        }
+        let (mut prefix, rel) = match path.strip_prefix(root) {
+            Ok(rel) => (root.to_path_buf(), rel),
+            Err(_) => (PathBuf::new(), path),
+        };
+        let names: Vec<Component<'_>> = rel
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .collect();
+        let last = names.len().saturating_sub(1);
+        for (i, comp) in names.iter().enumerate() {
+            prefix.push(comp.as_os_str());
+            let name = comp.as_os_str().to_string_lossy();
+            if self.name_rules_match(&prefix, &name, i < last || is_dir) {
+                return PathVerdict::Pruned(prefix);
+            }
+        }
+        PathVerdict::Included
+    }
+
+    /// How `path` relates to the folder rule `rule`. `fast` is `path` as
+    /// bytes when [`fast_bytes`] accepts it.
+    fn relation(&self, path: &Path, fast: Option<&[u8]>, rule: &FolderRule) -> Relation {
+        if let (Some(p), Some(r)) = (fast, rule.bytes.as_deref()) {
+            return relation_bytes(p, r, self.case_sensitive);
+        }
         let mut comps = significant_components(path);
-        for want in rule {
+        for want in &rule.comps {
             match comps.next() {
                 None => return Relation::Ancestor,
                 Some(c) if self.component_eq(c, want) => {}
@@ -383,6 +658,52 @@ impl Exclusions {
     }
 }
 
+/// `path` as bytes when it can be compared with a folder rule's bytes
+/// directly: absolute, ASCII, and clean (no empty, `.` or `..` names and
+/// no trailing `/`), as the paths walkers and change sources give.
+/// `None` sends the comparison down the slower path by names.
+fn fast_bytes(path: &Path) -> Option<&[u8]> {
+    let b = path.as_os_str().as_encoded_bytes();
+    if b.first() != Some(&b'/') || !b.is_ascii() {
+        return None;
+    }
+    if b.len() == 1 {
+        return Some(b);
+    }
+    for name in b[1..].split(|&c| c == b'/') {
+        if name.is_empty() || name == b"." || name == b".." {
+            return None;
+        }
+    }
+    Some(b)
+}
+
+/// [`Exclusions::relation`] on bytes: `p` a path from [`fast_bytes`], `r`
+/// a rule's `/a/b` (or `/`).
+fn relation_bytes(p: &[u8], r: &[u8], case_sensitive: bool) -> Relation {
+    let eq = |a: &[u8], b: &[u8]| {
+        if case_sensitive {
+            a == b
+        } else {
+            a.eq_ignore_ascii_case(b)
+        }
+    };
+    if r == b"/" {
+        return Relation::Inside;
+    }
+    if p.len() >= r.len() {
+        if eq(&p[..r.len()], r) && (p.len() == r.len() || p[r.len()] == b'/') {
+            Relation::Inside
+        } else {
+            Relation::Unrelated
+        }
+    } else if eq(p, &r[..p.len()]) && (p == b"/" || r[p.len()] == b'/') {
+        Relation::Ancestor
+    } else {
+        Relation::Unrelated
+    }
+}
+
 /// The components of `path` that matter for matching (`.` dropped).
 fn significant_components(path: &Path) -> impl Iterator<Item = &OsStr> {
     path.components()
@@ -399,12 +720,12 @@ fn fold(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// Turns folder paths into component lists, folded when case-insensitive.
+/// Turns folder paths into rules, folded when case-insensitive.
 fn folder_rules(
     folders: &[PathBuf],
     case_sensitive: bool,
     field: &'static str,
-) -> Result<Vec<Vec<String>>, ExclusionError> {
+) -> Result<Vec<FolderRule>, ExclusionError> {
     folders
         .iter()
         .map(|p| {
@@ -419,14 +740,18 @@ fn folder_rules(
                 })
                 .collect();
             if comps.is_empty() {
-                Err(ExclusionError::EmptyFolder { field })
-            } else {
-                Ok(comps)
+                return Err(ExclusionError::EmptyFolder { field });
             }
+            let absolute = comps.first().is_some_and(|c| c == "/");
+            let bytes = (absolute && comps.iter().all(|c| c.is_ascii())).then(|| {
+                let mut s = String::from("/");
+                s.push_str(&comps[1..].join("/"));
+                s.into_bytes().into_boxed_slice()
+            });
+            Ok(FolderRule { comps, bytes })
         })
         .collect()
 }
-
 /// Translates a wildcard pattern into an anchored regex.
 ///
 /// `*` becomes `[^/]*` and `?` becomes `[^/]`. With `crosses_slash` (the

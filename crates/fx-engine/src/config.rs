@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use fx_fs::FolderRules;
 use fx_model::ResumeCursor;
 
 /// Default batch window of the writer thread.
@@ -54,6 +55,7 @@ pub struct EngineConfig {
     priority_include: Vec<PathBuf>,
     priority_exclude: Vec<PathBuf>,
     volumes_folder: Option<PathBuf>,
+    folder_rules: FolderRules,
 }
 
 impl EngineConfig {
@@ -75,7 +77,32 @@ impl EngineConfig {
             priority_include: Vec::new(),
             priority_exclude: Vec::new(),
             volumes_folder: None,
+            folder_rules: FolderRules::default(),
         }
+    }
+
+    /// Sets the folder rules the engine starts with (run 2.29): folders
+    /// left out of the index, folders added back inside them and name
+    /// patterns left out everywhere (see [`FolderRules`]). The default
+    /// leaves nothing out.
+    ///
+    /// The walks never enter what the rules leave out, and changes the
+    /// source reports there are ignored. The store records the rules its
+    /// index follows: [`Engine::open`](crate::Engine::open) over a store
+    /// saved with other rules applies only the difference, in place, as
+    /// [`Engine::set_folder_rules`](crate::Engine::set_folder_rules) does;
+    /// [`Engine::start`](crate::Engine::start) takes the index it is given
+    /// as following no rules. Rules that don't compile make starting fail
+    /// with [`std::io::ErrorKind::InvalidInput`].
+    pub fn with_folder_rules(mut self, rules: FolderRules) -> EngineConfig {
+        self.folder_rules = rules;
+        self
+    }
+
+    /// The folder rules the engine starts with
+    /// ([`with_folder_rules`](Self::with_folder_rules)).
+    pub fn folder_rules(&self) -> &FolderRules {
+        &self.folder_rules
     }
 
     /// Sets the folder volumes are mounted in (run 2.4): `/Volumes` for

@@ -365,6 +365,20 @@ fn the_canvas_component_type_styles() {
         // `.linkbtn.rec-reset`).
         (styles::RECORDER_HINT, style(13.0, 18.0, 400)),
         (styles::LINK_BUTTON, style(13.0, 18.0, 700)),
+        // The 0.7 Settings tabs.
+        (styles::TAB_LABEL, style(12.0, 14.0, 650)),
+        (styles::LIST_NAME, style(14.0, 18.0, 650)),
+        (styles::LIST_PATH, style(12.0, 16.0, 400)),
+        (styles::LIST_SIDE, tabular(style(12.0, 16.0, 400))),
+        (styles::LIST_EMPTY, style(13.0, 18.0, 400)),
+        (styles::PATTERN_TEXT, mono(style(13.0, 20.0, 400))),
+        (styles::PATTERN_MEANING, style(13.0, 18.0, 400)),
+        (styles::FIELD_TEXT, mono(style(13.0, 20.0, 400))),
+        (styles::FIELD_PLACEHOLDER, style(14.0, 20.0, 400)),
+        (styles::TIME_TEXT, tabular(style(14.0, 20.0, 400))),
+        (styles::HELP_MARK, style(15.0, 15.0, 700)),
+        (styles::POPOVER_TITLE, style(13.0, 18.0, 700)),
+        (styles::CALLOUT_INLINE, style(13.0, 18.0, 400)),
     ];
     for (i, (got, want)) in cases.into_iter().enumerate() {
         assert_eq!(got, want, "component style {i}");
@@ -479,5 +493,57 @@ fn component_metrics_from_the_canvas() {
     assert_eq!(
         (ICON_SIZE, ICON_PICK_MIN_HEIGHT, ICON_COLUMNS),
         (72.0, 140.0, 3)
+    );
+}
+
+#[test]
+fn the_0_7_settings_tabs_metrics() {
+    use metrics::*;
+    assert_eq!((TAB_MIN_WIDTH, TAB_PADDING), (76.0, [5.0, 10.0, 4.0, 10.0]));
+    assert_eq!((TAB_GAP, TAB_ICON, TAB_BAR_GAP), (2.0, 22.0, 4.0));
+    assert_eq!((TAB_BAR_TOP, TAB_BAR_BOTTOM), (6.0, 10.0));
+    assert_eq!((LIST_PADDING, LIST_GAP, LIST_TOP), (4.0, 2.0, 8.0));
+    assert_eq!(
+        (LIST_ROW_MIN_HEIGHT, LIST_ROW_PADDING, LIST_ROW_GAP),
+        (44.0, [4.0, 10.0], 10.0)
+    );
+    assert_eq!((LIST_EMPTY_HEIGHT, LIST_EMPTY_PADDING_X), (52.0, 16.0));
+    assert_eq!((LIST_BAR_TOP, LIST_BAR_GAP), (8.0, 12.0));
+    assert_eq!(
+        (PM_PADDING, PM_BUTTON, PM_BUTTON_RADIUS, PM_GLYPH),
+        (2.0, (30.0, 24.0), 4.0, 14.0)
+    );
+    assert_eq!((SUB_TOP, SUB_PADDING_TOP), (16.0, 12.0));
+    assert_eq!(
+        (CALLOUT_INLINE_PADDING, CALLOUT_INLINE_TOP),
+        ([10.0, 12.0], 8.0)
+    );
+    assert_eq!(
+        (PATTERN_HEIGHT, PATTERN_PADDING, PATTERN_COLUMN, PATTERN_GAP),
+        (36.0, [4.0, 10.0], 182.0, 12.0)
+    );
+    assert_eq!((PATTERN_REMOVE, PATTERN_REMOVE_GLYPH), (26.0, 16.0));
+    assert_eq!(
+        (ADD_TOP, ADD_GAP, FIELD_HEIGHT, FIELD_PADDING_X),
+        (12.0, 8.0, 36.0, 12.0)
+    );
+    assert_eq!(
+        (TIME_PADDING_X, TIME_WIDTH, HELP_SIZE, DRAFT_TOP),
+        (10.0, 76.0, 28.0, 6.0)
+    );
+    assert_eq!(
+        (POPUP_CHEVRON, POPUP_GAP, POPUP_PADDING_RIGHT),
+        (14.0, 6.0, 10.0)
+    );
+    assert_eq!(SPINNER, (14.0, 2.0));
+    assert_eq!(LIST_SIDE_GAP, 8.0);
+    assert_eq!(
+        (
+            POPOVER_WIDTH,
+            POPOVER_PADDING,
+            POPOVER_TITLE_GAP,
+            POPOVER_GAP
+        ),
+        (400.0, [14.0, 16.0], 10.0, [8.0, 12.0])
     );
 }

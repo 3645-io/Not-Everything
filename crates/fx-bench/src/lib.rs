@@ -50,9 +50,14 @@
 //! projects the index saves a background phase is too short to see (`saves`),
 //! which the disk-writes metric adds to the writes it measured.
 //!
+//! The [`appcast`] module writes the update feed Sparkle reads (`fx-appcast`,
+//! a second binary): one `<item>` per release candidate or release, added
+//! by `scripts/release-macos.sh`.
+//!
 //! The crate uses only the standard library (on macOS, `sample` also calls
 //! libSystem through its own `extern "C"` declarations).
 
+pub mod appcast;
 pub mod churn;
 pub mod gate;
 pub mod gate1;

@@ -5,8 +5,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
+use fx_fs::FolderRules;
 use fx_model::{EntryId, ResumeCursor};
 use fx_sort::{MatchSet, Order, SortKey};
+
+use crate::network_jobs::is_network_volume;
+use crate::rules::RulesRecord;
 
 /// The sort keys the engine keeps merged, in the order they are stored.
 pub const ENGINE_SORT_KEYS: [SortKey; 4] = [
@@ -93,6 +97,14 @@ pub struct EngineSnapshot {
     /// place: the previous snapshot without its orders, which the writer
     /// took over. [`settled`] waits for the snapshot that follows.
     pub(crate) orders_pending: bool,
+    /// The folder rules this index follows and what their patterns pruned
+    /// (run 2.29), saved with it.
+    pub(crate) rules: Arc<RulesRecord>,
+    /// The network folder volumes whose entries searches show, sorted
+    /// (runs 6.1 and 6.2): every other network folder's entries are hidden,
+    /// its share being away or not answering, or the network folders not
+    /// started.
+    pub(crate) shown_network: Arc<Vec<u32>>,
 }
 
 /// The longest [`settled`] waits for the writer to finish merging the
@@ -143,7 +155,9 @@ impl EngineSnapshot {
     /// Whether entry `id` is on an offline volume: one that was unmounted
     /// and is kept in the index (run 2.4,
     /// [`EngineConfig::with_volumes_folder`](crate::EngineConfig::with_volumes_folder)).
-    /// Its path no longer exists until the volume is mounted again.
+    /// Its path no longer exists until the volume is mounted again. So is
+    /// a network folder's entry while its share is away or not answering
+    /// (runs 6.1 and 6.2, [`Engine::start_network_folders`](crate::Engine::start_network_folders)).
     ///
     /// Searches leave offline entries out (the owner, 11 Nov 2026: hidden
     /// until the interface has a marker for them); they stay in the index
@@ -153,7 +167,9 @@ impl EngineSnapshot {
     ///
     /// Panics if `id` is out of range, as [`fx_index::Snapshot::key`] does.
     pub fn is_offline(&self, id: EntryId) -> bool {
-        self.index.key(id).volume.is_offline()
+        let volume = self.index.key(id).volume;
+        volume.is_offline()
+            || (is_network_volume(volume) && self.shown_network.binary_search(&volume.0).is_err())
     }
 
     /// The merged order for `key`, or `None` if the engine does not keep it
@@ -185,6 +201,14 @@ impl EngineSnapshot {
     pub fn priority_group(&self) -> Option<&MatchSet> {
         self.priority.as_deref()
     }
+
+    /// The folder rules this index follows (run 2.29): the rules in effect,
+    /// once a change of rules is applied
+    /// ([`Engine::rules_progress`](crate::Engine::rules_progress) is then
+    /// `Done`). The store saves them with the index.
+    pub fn folder_rules(&self) -> &FolderRules {
+        &self.rules.rules
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +224,8 @@ mod tests {
             hide_offline: false,
             priority: None,
             orders_pending,
+            rules: Arc::default(),
+            shown_network: Arc::default(),
         }
     }
 
