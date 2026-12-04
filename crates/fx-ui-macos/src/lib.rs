@@ -55,6 +55,8 @@
 //! - [`quit`]: the steps of quitting, in order (menu-bar item and windows
 //!   first, then the index save, which usually writes nothing).
 //! - [`notices`]: the third-party notices the About panel shows.
+//! - [`updates`]: automatic updates with Sparkle 2, loaded from the bundle at
+//!   run time: the Info.plist keys per channel and the updater's state.
 //!
 //! Release candidates and betas are a separate app, Not-Everything Preview,
 //! chosen at compile time by `fx_channel::Channel::CURRENT`, so testing
@@ -131,6 +133,7 @@ pub mod daily_save;
 pub mod data_folder;
 pub mod dock_ribbon;
 pub mod file_glyph;
+pub mod folder_rules;
 pub mod formats;
 #[cfg(feature = "measure")]
 pub mod frame_stats;
@@ -148,11 +151,17 @@ pub mod memory_relief;
 pub mod menu;
 #[cfg(feature = "measure")]
 pub mod model;
+pub mod network_folder;
 pub mod notices;
 pub mod onboarding;
+pub mod pattern_text;
+pub mod profiles;
 pub mod quick_look;
 pub mod quit;
 pub mod settings;
+#[cfg(feature = "measure")]
+pub mod settings_demo;
+pub mod settings_pages;
 pub mod settings_view;
 pub mod shortcut_recorder;
 #[cfg(feature = "measure")]
@@ -167,6 +176,7 @@ pub mod surface;
 pub mod switchable;
 pub mod theme;
 pub mod ui_text;
+pub mod updates;
 pub mod window_view;
 pub mod your_files;
 

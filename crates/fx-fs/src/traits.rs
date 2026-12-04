@@ -21,10 +21,13 @@
 //! implementation to another thread ask for it explicitly, e.g.
 //! `Box<dyn ChangeSource + Send>`.
 
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fx_model::{Change, Entry, ResumeCursor, StartOutcome};
+use fx_model::{Change, Entry, EntryFlags, EntryKind, FileKey, ResumeCursor, StartOutcome};
+
+use crate::exclude::{Cause, Exclusions};
 
 /// Result type of the platform traits: [`std::io::Result`]. See the module
 /// documentation for why.
@@ -40,6 +43,77 @@ pub trait VolumeEnumerator {
     /// directory, so excluded subtrees are never read. An error aborts the
     /// walk; entries already passed to `sink` stay valid.
     fn enumerate(&self, root: &Path, sink: &mut dyn FnMut(Entry)) -> Result<()>;
+
+    /// Walks like [`enumerate`](Self::enumerate), also leaving out what the
+    /// folder rules `rules` leave out (run 2.29), and passes each entry a
+    /// pattern pruned to `pruned`, with its absolute path and whether it is
+    /// a folder, so the rules can bring exactly those back when the pattern
+    /// goes. Nothing below a pruned or left-out folder is listed or
+    /// reported. `root` itself is not checked: the caller has.
+    ///
+    /// The default walks everything with `enumerate` and filters what it
+    /// emits, rebuilding each entry's path from its parent's: right for any
+    /// enumerator, though it still reads what it leaves out. An enumerator
+    /// that emits `root` itself first (as some test doubles do) has it
+    /// passed through unchecked. The macOS scanner overrides it and checks
+    /// the rules before descending, so it reads only the folders on the
+    /// path down to a folder added back inside a left-out one.
+    fn enumerate_with_rules(
+        &self,
+        root: &Path,
+        rules: &Exclusions,
+        sink: &mut dyn FnMut(Entry),
+        pruned: &mut dyn FnMut(&Path, bool),
+    ) -> Result<()> {
+        if rules.is_empty() {
+            return self.enumerate(root, sink);
+        }
+        // The paths of the folders emitted so far, and the folders left out.
+        let mut dirs: HashMap<FileKey, PathBuf> = HashMap::new();
+        let mut skipped: HashSet<FileKey> = HashSet::new();
+        let mut first = true;
+        self.enumerate(root, &mut |e: Entry| {
+            let is_dir = e.kind == EntryKind::Dir;
+            if std::mem::take(&mut first)
+                && is_dir
+                && root.file_name().is_some_and(|n| n == e.name.as_str())
+            {
+                dirs.insert(e.key, root.to_path_buf());
+                sink(e);
+                return;
+            }
+            if e.parent.is_some_and(|p| skipped.contains(&p)) {
+                if is_dir {
+                    skipped.insert(e.key);
+                }
+                return;
+            }
+            let path = e
+                .parent
+                .and_then(|p| dirs.get(&p))
+                .map_or_else(|| root.join(&e.name), |p| p.join(&e.name));
+            let (verdict, cause) = rules.decide(
+                &path,
+                &e.name,
+                is_dir,
+                e.flags.contains(EntryFlags::HIDDEN),
+                e.flags.contains(EntryFlags::SYSTEM),
+            );
+            if !verdict.emits() {
+                if cause == Cause::Pattern {
+                    pruned(&path, is_dir);
+                }
+                if is_dir {
+                    skipped.insert(e.key);
+                }
+                return;
+            }
+            if is_dir {
+                dirs.insert(e.key, path);
+            }
+            sink(e);
+        })
+    }
 }
 
 /// Resolves one absolute path to the entry it names right now.
@@ -49,9 +123,9 @@ pub trait VolumeEnumerator {
 /// [`reconcile_path`](crate::reconcile_path).
 ///
 /// Implementations use lstat semantics: a symbolic link is reported as an
-/// [`EntryKind::Symlink`](fx_model::EntryKind::Symlink) entry and is never
-/// followed. The returned entry carries the same key, parent key, name and
-/// metadata that the platform's [`VolumeEnumerator`] would report for it.
+/// [`EntryKind::Symlink`] entry and is never followed. The returned entry
+/// carries the same key, parent key, name and metadata that the platform's
+/// [`VolumeEnumerator`] would report for it.
 pub trait PathStat {
     /// Stats `path` (absolute) without following a final symlink.
     ///

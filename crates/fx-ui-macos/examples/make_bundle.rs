@@ -20,6 +20,17 @@
 //!     target/app-bundle target/release/fx-ui-macos --app
 //! ```
 //!
+//! With `--app`, `--sparkle-framework DIR --sparkle-public-key KEY` also
+//! puts Sparkle in the bundle: DIR's `Sparkle.framework` (from
+//! `scripts/fetch-sparkle.sh`) copied into `Contents/Frameworks`, cut down to
+//! arm64 without its XPC services, and the update keys of this build's
+//! channel in `Info.plist` with KEY, the EdDSA public key updates are signed
+//! with (`fx_ui_macos::updates`). Both go together: a framework without a
+//! key would check for updates it could never verify, and a key without the
+//! framework does nothing. A beta has no feed, so it refuses them.
+//! `--local-networking` also allows plain-HTTP feeds on the local network,
+//! for the update round-trip test with a `measure` build.
+//!
 //! Otherwise it creates `<OUT_DIR>/Table Spike.app` with
 //! [`fx_ui_macos::bundle::write_app_bundle`]. It signs either bundle ad
 //! hoc so it passes `codesign --verify --strict`, or with
@@ -35,11 +46,12 @@
 use std::path::PathBuf;
 
 use fx_ui_macos::bundle::{
-    dir_size, json_string, product_icon, write_app_bundle, write_app_bundle_with_icon,
+    BundleUpdates, dir_size, json_string, product_icon, write_app_bundle, write_product_bundle,
 };
 use fx_ui_macos::{APP_BUNDLE_ID, APP_NAME};
 
-const USAGE: &str = "usage: make_bundle OUT_DIR EXECUTABLE [--app] [--sign-identity NAME] [--json]";
+const USAGE: &str = "usage: make_bundle OUT_DIR EXECUTABLE [--app] [--sign-identity NAME] [--json]
+                   [--sparkle-framework DIR --sparkle-public-key KEY [--local-networking]]";
 /// Bundle name and placeholder bundle ID of the spike.
 const NAME: &str = "Table Spike";
 const BUNDLE_ID: &str = "io.3645.table-spike";
@@ -48,6 +60,9 @@ fn main() {
     let mut json = false;
     let mut product = false;
     let mut identity: Option<String> = None;
+    let mut sparkle_dir: Option<PathBuf> = None;
+    let mut public_key: Option<String> = None;
+    let mut local_networking = false;
     let mut paths = Vec::new();
     // `args_os`, so a non-UTF-8 path reaches the check below instead of
     // panicking.
@@ -64,6 +79,27 @@ fn main() {
                     .unwrap_or_else(|| fail(2, "--sign-identity needs a certificate name"));
                 identity = Some(name);
             }
+            Some("--sparkle-framework") => {
+                sparkle_dir = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| {
+                            fail(
+                                2,
+                                "--sparkle-framework needs the folder holding Sparkle.framework",
+                            )
+                        }),
+                );
+            }
+            Some("--sparkle-public-key") => {
+                public_key = Some(
+                    args.next()
+                        .and_then(|k| k.into_string().ok())
+                        .unwrap_or_else(|| fail(2, "--sparkle-public-key needs the key")),
+                );
+            }
+            Some("--local-networking") => local_networking = true,
             Some("-h" | "--help") => {
                 println!("{USAGE}");
                 return;
@@ -74,6 +110,19 @@ fn main() {
     }
     let [out_dir, exe] = <[PathBuf; 2]>::try_from(paths)
         .unwrap_or_else(|_| fail(2, "expected OUT_DIR and EXECUTABLE"));
+    if sparkle_dir.is_some() != public_key.is_some() {
+        fail(
+            2,
+            "--sparkle-framework and --sparkle-public-key go together: the framework \
+             needs the key to verify updates with",
+        );
+    }
+    if (sparkle_dir.is_some() || local_networking) && !product {
+        fail(2, "the Sparkle options need --app");
+    }
+    if local_networking && sparkle_dir.is_none() {
+        fail(2, "--local-networking needs --sparkle-framework");
+    }
     // Only macOS signs, so refuse an identity before creating anything.
     #[cfg(not(target_os = "macos"))]
     if identity.is_some() {
@@ -93,7 +142,19 @@ fn main() {
         fail(1, &format!("cannot create {}: {e}", out_dir.display()));
     }
     let written = if product {
-        write_app_bundle_with_icon(&out_dir, &exe, APP_NAME, APP_BUNDLE_ID, &product_icon())
+        let updates = sparkle_dir.map(|dir| BundleUpdates {
+            framework: dir.join("Sparkle.framework"),
+            public_key: public_key.unwrap_or_default(),
+            local_networking,
+        });
+        write_product_bundle(
+            &out_dir,
+            &exe,
+            APP_NAME,
+            APP_BUNDLE_ID,
+            &product_icon(),
+            updates.as_ref(),
+        )
     } else {
         write_app_bundle(&out_dir, &exe, NAME, BUNDLE_ID)
     };

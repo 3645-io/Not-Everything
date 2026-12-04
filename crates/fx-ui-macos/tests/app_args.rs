@@ -216,7 +216,7 @@ fn measure_flags_take_no_value() {
 }
 
 /// The measurement options the gate scripts use.
-const MEASURE_OPTIONS: [&str; 10] = [
+const MEASURE_OPTIONS: [&str; 11] = [
     "--synthetic",
     "--page-cost-ms",
     "--autoscroll",
@@ -227,6 +227,7 @@ const MEASURE_OPTIONS: [&str; 10] = [
     "--data-dir",
     "--window",
     "--query",
+    "--update-feed",
 ];
 
 /// A build without the `measure` feature (every release) has no
@@ -456,6 +457,38 @@ fn data_dir_must_be_an_existing_folder() {
         assert!(e.to_string().contains("--data-dir"), "{list:?}: {e}");
     }
     assert!(!missing.exists(), "parsing never creates the folder");
+}
+
+// ---------------------------------------------------------------------------
+// --update-feed
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "measure")]
+#[test]
+fn update_feed_names_a_feed_for_the_round_trip_test() {
+    assert_eq!(parse_ok(&[]).update_feed, None);
+    let a = parse_ok(&["--update-feed", "http://127.0.0.1:8123/appcast.xml"]);
+    assert_eq!(
+        a.update_feed.as_deref(),
+        Some("http://127.0.0.1:8123/appcast.xml")
+    );
+    assert!(!a.measuring(), "a feed alone measures nothing");
+    let a = parse_ok(&["--update-feed", "https://example.test/a.xml"]);
+    assert_eq!(a.update_feed.as_deref(), Some("https://example.test/a.xml"));
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn update_feed_needs_an_http_url() {
+    for bad in [
+        vec!["--update-feed"],
+        vec!["--update-feed", ""],
+        vec!["--update-feed", "file:///tmp/appcast.xml"],
+        vec!["--update-feed", "appcast.xml"],
+    ] {
+        let e = parse_err(&bad);
+        assert!(e.to_string().contains("--update-feed"), "{bad:?}: {e}");
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -7,10 +7,10 @@ Inspired by voidtools Everything; not affiliated with voidtools.
 > **Status:** a macOS preview, built through Phase 1 of the plan with the v0.3.0 interface.
 > The Phase 0 and Phase 1 gates are partly measured ([`docs/gates/`](docs/gates/)).
 > v0.3.0 is the first release published from this repository.
-> Releases are signed with a Developer ID, notarized and come as a DMG; the Homebrew cask
-> and automatic updates come in Phase 2. See [`CHANGELOG.md`](CHANGELOG.md) for what is in
-> it, [`docs/PLAN.md`](docs/PLAN.md) for the build plan and [`PROGRESS.md`](PROGRESS.md) for
-> run status.
+> Releases are signed with a Developer ID, notarized and come as a DMG. From 0.7.0 the app
+> updates itself after asking ([`SECURITY.md`](SECURITY.md)); the Homebrew cask comes later.
+> See [`CHANGELOG.md`](CHANGELOG.md) for what is in it, [`docs/PLAN.md`](docs/PLAN.md) for
+> the build plan and [`PROGRESS.md`](PROGRESS.md) for run status.
 
 ## Install (macOS 13 or later, Apple silicon)
 
@@ -49,8 +49,10 @@ The bundle is signed ad hoc, so each new build needs Full Disk Access granted ag
 The first launch scans the disk (about 10 to 15 s for 2M files); later launches load the
 saved index and keep it current with FSEvents. Not-Everything has a Dock icon, its own menu bar and
 a menu-bar item; Option+Space shows the window, and closing the window keeps the app running
-until you quit it. **Settings…** (Cmd+,) switches between light and dark and picks the Dock
-icon from the approved designs. Without Full Disk Access the app
+until you quit it. **Settings…** (Cmd+,) has five tabs: General (the summon shortcut, Launch
+at Login, Your files first and Full Disk Access), Exclude (folders and names left out of
+search), Network (network folders and their rescans), Appearance (light or dark, and the Dock
+icon from the approved designs) and Updates. Without Full Disk Access the app
 skips the folders macOS protects (Desktop, Documents, Downloads, Mail and so on) so no
 consent prompts appear; grant Full Disk Access in System Settings › Privacy & Security to
 index them. The `not-everything` command's options and exit codes are in
@@ -83,7 +85,10 @@ or trash action in the app or the CLI. The supported actions are:
 Dragging a result out of the window offers copy and link only, never move or delete, so
 dropping it on the Trash or a Finder folder cannot remove the file. Indexing never triggers
 cloud downloads: dataless files are not materialized and cloud-only folders are not
-recursed into. Network drives are out of scope until Phase 6.
+recursed into. Network folders are indexed only when you add them on the Network tab in
+Settings, which needs Full Disk Access: the app lists the folders of a share the Mac has
+mounted, on a schedule, and never opens or downloads a file there, mounts a share or asks for
+a password.
 
 ## Layout
 
@@ -141,7 +146,8 @@ Every dependency's licence must be in the SPDX allowlist in [`deny.toml`](deny.t
 source and licence in [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
 **Third-party notices.** [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) holds the licences
-of the open-source crates the app and the command are built with. The app shows it in its
+of the open-source crates the app and the command are built with, and of the Sparkle
+framework the app carries. The app shows it in its
 About panel, and `not-everything -licenses` prints it.
 
 **Clean room.** The project follows a written clean-room policy: no decompiling or

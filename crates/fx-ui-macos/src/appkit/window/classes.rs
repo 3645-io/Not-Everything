@@ -3032,6 +3032,8 @@ impl WinController {
         input.banner_shown = ui.callout.as_ref().is_some_and(|c| c.is_shown());
         input.note = note.as_deref();
         input.error = error.as_deref();
+        let activity = super::hop::status_activity();
+        input.activity = activity.as_deref();
         let view = status_view(&input);
         let width = ui.root.bounds().size.width;
         if ui.status.update(&view, width, y) {

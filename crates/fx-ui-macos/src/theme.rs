@@ -740,6 +740,37 @@ pub mod styles {
     /// A link-style button: the recorder's "Use Default"
     /// (`.linkbtn.rec-reset`).
     pub const LINK_BUTTON: TypeStyle = TypeStyle::new(13.0, 18.0, 700);
+
+    // The 0.7 Settings tabs (`.ne-tab`, `.ne-list*`, `.ne-pattern*`, ...).
+
+    /// A tab's label under its icon (`.ne-tab`), in `muted`; `ink-strong`
+    /// when selected.
+    pub const TAB_LABEL: TypeStyle = TypeStyle::new(12.0, 14.0, 650);
+    /// A list row's name (`.ne-list-name`).
+    pub const LIST_NAME: TypeStyle = TypeStyle::new(14.0, 18.0, 650);
+    /// A list row's path (`.ne-list-path`, in `muted`).
+    pub const LIST_PATH: TypeStyle = TypeStyle::new(12.0, 16.0, 400);
+    /// What a list row says at its right (`.ne-list-side`, in `muted`).
+    pub const LIST_SIDE: TypeStyle = TypeStyle::new(12.0, 16.0, 400).tabular();
+    /// The empty list's line (`.ne-list-empty`, in `muted`).
+    pub const LIST_EMPTY: TypeStyle = TypeStyle::new(13.0, 18.0, 400);
+    /// A pattern (`.ne-mono` in `.ne-pattern`): the 13-point monospaced
+    /// font in the window's 20-point line.
+    pub const PATTERN_TEXT: TypeStyle = TypeStyle::new(13.0, 20.0, 400).mono();
+    /// What a pattern matches (`.ne-pattern-meaning`, in `muted`).
+    pub const PATTERN_MEANING: TypeStyle = TypeStyle::new(13.0, 18.0, 400);
+    /// The text typed into the Add field (`.ne-add input`).
+    pub const FIELD_TEXT: TypeStyle = TypeStyle::new(13.0, 20.0, 400).mono();
+    /// The Add field's placeholder (`::placeholder`, in `muted`).
+    pub const FIELD_PLACEHOLDER: TypeStyle = TypeStyle::new(14.0, 20.0, 400);
+    /// The rescan time field (`.ne-time`).
+    pub const TIME_TEXT: TypeStyle = TypeStyle::new(14.0, 20.0, 400).tabular();
+    /// The ? button's mark (`.ne-help-btn`).
+    pub const HELP_MARK: TypeStyle = TypeStyle::new(15.0, 15.0, 700);
+    /// The syntax popover's title (`.ne-pop-title`).
+    pub const POPOVER_TITLE: TypeStyle = TypeStyle::new(13.0, 18.0, 700);
+    /// An inline callout's text (`.ne-callout-inline`).
+    pub const CALLOUT_INLINE: TypeStyle = TypeStyle::new(13.0, 18.0, 400);
 }
 
 /// Sizes and gaps of the canvas's components, in points (the `ne-` classes
@@ -923,4 +954,110 @@ pub mod metrics {
     pub const ICON_PICK_MIN_HEIGHT: f64 = 140.0;
     /// Icon picks per row.
     pub const ICON_COLUMNS: usize = 3;
+
+    // The 0.7 Settings tabs (`ne-tab`, `ne-list`, `ne-pm`, `ne-pattern`,
+    // `ne-add`, `ne-pop`). Four-sided paddings are `[top, right, bottom,
+    // left]`.
+
+    /// A tab's smallest width (`.ne-tab`)...
+    pub const TAB_MIN_WIDTH: f64 = 76.0;
+    /// ...its padding...
+    pub const TAB_PADDING: [f64; 4] = [5.0, 10.0, 4.0, 10.0];
+    /// ...the gap between its icon and label...
+    pub const TAB_GAP: f64 = 2.0;
+    /// ...its icon's side...
+    pub const TAB_ICON: f64 = 22.0;
+    /// ...and the gap between tabs (`.ne-tabbar`).
+    pub const TAB_BAR_GAP: f64 = 4.0;
+    /// Below the title row of a tabbed top bar (`.ne-tabbed .ne-titlebar`).
+    pub const TAB_BAR_TOP: f64 = 6.0;
+    /// Below the tabs.
+    pub const TAB_BAR_BOTTOM: f64 = 10.0;
+
+    /// A list's padding (`.ne-list`)...
+    pub const LIST_PADDING: f64 = 4.0;
+    /// ...the gap between its rows...
+    pub const LIST_GAP: f64 = 2.0;
+    /// ...and the space above it.
+    pub const LIST_TOP: f64 = 8.0;
+    /// A list row's smallest height (`.ne-list-row`)...
+    pub const LIST_ROW_MIN_HEIGHT: f64 = 44.0;
+    /// ...its padding: vertical, horizontal...
+    pub const LIST_ROW_PADDING: [f64; 2] = [4.0, 10.0];
+    /// ...and the gap between its glyph, text and side.
+    pub const LIST_ROW_GAP: f64 = 10.0;
+    /// The empty list's height inside its padding (`.ne-list-empty`)...
+    pub const LIST_EMPTY_HEIGHT: f64 = 52.0;
+    /// ...and its side padding.
+    pub const LIST_EMPTY_PADDING_X: f64 = 16.0;
+    /// The bar under a list: the space above it (`.ne-list-bar`)...
+    pub const LIST_BAR_TOP: f64 = 8.0;
+    /// ...and the gap between its parts.
+    pub const LIST_BAR_GAP: f64 = 12.0;
+    /// The + and − group's padding and the gap between them (`.ne-pm`)...
+    pub const PM_PADDING: f64 = 2.0;
+    /// ...a button's size...
+    pub const PM_BUTTON: (f64, f64) = (30.0, 24.0);
+    /// ...its corner radius...
+    pub const PM_BUTTON_RADIUS: f64 = 4.0;
+    /// ...and its glyph's side.
+    pub const PM_GLYPH: f64 = 14.0;
+    /// The second list's space above its rule and below it (`.ne-sub`).
+    pub const SUB_TOP: f64 = 16.0;
+    /// See [`SUB_TOP`].
+    pub const SUB_PADDING_TOP: f64 = 12.0;
+    /// An inline callout's padding (`.callout`): vertical, horizontal, and
+    /// the space above it.
+    pub const CALLOUT_INLINE_PADDING: [f64; 2] = [10.0, 12.0];
+    /// See [`CALLOUT_INLINE_PADDING`].
+    pub const CALLOUT_INLINE_TOP: f64 = 8.0;
+
+    /// A pattern row's height (`.ne-pattern`)...
+    pub const PATTERN_HEIGHT: f64 = 36.0;
+    /// ...its padding: right, left...
+    pub const PATTERN_PADDING: [f64; 2] = [4.0, 10.0];
+    /// ...the pattern column's width (13em of the row's 14-point text)...
+    pub const PATTERN_COLUMN: f64 = 182.0;
+    /// ...the gap between columns...
+    pub const PATTERN_GAP: f64 = 12.0;
+    /// ...the remove button's size...
+    pub const PATTERN_REMOVE: f64 = 26.0;
+    /// ...and its glyph's.
+    pub const PATTERN_REMOVE_GLYPH: f64 = 16.0;
+    /// The Add field's row: the space above it (`.ne-add`)...
+    pub const ADD_TOP: f64 = 12.0;
+    /// ...the gap between its parts...
+    pub const ADD_GAP: f64 = 8.0;
+    /// ...the field's height...
+    pub const FIELD_HEIGHT: f64 = 36.0;
+    /// ...and its text's side padding (`.ne-time`'s is 10).
+    pub const FIELD_PADDING_X: f64 = 12.0;
+    /// The time field's padding and width (`.ne-time`).
+    pub const TIME_PADDING_X: f64 = 10.0;
+    /// See [`TIME_PADDING_X`].
+    pub const TIME_WIDTH: f64 = 76.0;
+    /// The ? button's side (`.ne-icon-btn`).
+    pub const HELP_SIZE: f64 = 28.0;
+    /// The line under the Add field: the space above it.
+    pub const DRAFT_TOP: f64 = 6.0;
+    /// A pop-up button's chevron side, the gap before it and the padding
+    /// after it (`.ne-popup`).
+    pub const POPUP_CHEVRON: f64 = 14.0;
+    /// See [`POPUP_CHEVRON`].
+    pub const POPUP_GAP: f64 = 6.0;
+    /// See [`POPUP_CHEVRON`].
+    pub const POPUP_PADDING_RIGHT: f64 = 10.0;
+    /// A spinner's side and ring (`.ne-spin`).
+    pub const SPINNER: (f64, f64) = (14.0, 2.0);
+    /// The gap between the parts of what a list row says at its right
+    /// (`.ne-list-side`: a spinner and its text).
+    pub const LIST_SIDE_GAP: f64 = 8.0;
+    /// The syntax popover's width (`.ne-pop`)...
+    pub const POPOVER_WIDTH: f64 = 400.0;
+    /// ...padding: vertical, horizontal...
+    pub const POPOVER_PADDING: [f64; 2] = [14.0, 16.0];
+    /// ...the space under its title...
+    pub const POPOVER_TITLE_GAP: f64 = 10.0;
+    /// ...and the gaps between its rows and columns.
+    pub const POPOVER_GAP: [f64; 2] = [8.0, 12.0];
 }

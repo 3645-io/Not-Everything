@@ -48,6 +48,7 @@ use fx_ui_macos::appearance::AppearanceMode;
 use fx_ui_macos::column_sizes::ColumnSizes;
 use fx_ui_macos::columns::{Column, SortState};
 use fx_ui_macos::hotkey::HotkeySpec;
+use fx_ui_macos::network_folder::{NetworkFolder, Schedule};
 use fx_ui_macos::settings::{Settings, settings_path};
 
 struct TempDir {
@@ -100,6 +101,30 @@ fn custom() -> Settings {
         },
         index_size: Some(2_014_377),
         column_widths: Some(ColumnSizes::new([300.0, 480.0, 88.0])),
+        left_out_folders: vec![
+            PathBuf::from("/Users/me/Library/Caches"),
+            PathBuf::from("/Volumes/Media/Archive"),
+        ],
+        added_back_folders: vec![PathBuf::from("/Volumes/Media/Archive/2026")],
+        name_patterns: vec!["node_modules/".to_owned(), "*.tmp".to_owned()],
+        network_folders: vec![
+            NetworkFolder::new(
+                "nas.local",
+                "Media",
+                Path::new(""),
+                Path::new("/Volumes/Media"),
+            ),
+            NetworkFolder {
+                schedule: Schedule::EveryHours(6),
+                ..NetworkFolder::new(
+                    "nas.local",
+                    "Backups",
+                    Path::new("Weekly"),
+                    Path::new("/Volumes/Backups/Weekly"),
+                )
+            },
+        ],
+        automatic_update_checks: false,
     }
 }
 
@@ -128,6 +153,14 @@ fn defaults() {
     assert_eq!(s.search_options, QueryOptions::default(), "every chip off");
     assert_eq!(s.index_size, None);
     assert_eq!(s.column_widths, None, "the default column layout");
+    assert!(s.left_out_folders.is_empty());
+    assert!(s.added_back_folders.is_empty());
+    assert!(s.name_patterns.is_empty());
+    assert!(s.network_folders.is_empty());
+    assert!(
+        s.automatic_update_checks,
+        "automatic update checks are on by default"
+    );
 }
 
 /// The release app and the Preview app (release candidates and
@@ -143,7 +176,7 @@ fn defaults_per_channel() {
         assert_eq!(
             Settings {
                 hotkey: release.hotkey,
-                ..preview
+                ..preview.clone()
             },
             release,
             "{channel:?}"
@@ -663,4 +696,89 @@ fn the_column_widths_survive_a_save_and_load() {
     };
     reset.save(&path).unwrap();
     assert_eq!(Settings::load(&path).unwrap().column_widths, None);
+}
+
+#[test]
+fn the_exclude_network_and_update_keys_are_written_one_line_each() {
+    let text = custom().to_text();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.contains(&"left_out=/Users/me/Library/Caches"));
+    assert!(lines.contains(&"left_out=/Volumes/Media/Archive"));
+    assert!(lines.contains(&"added_back=/Volumes/Media/Archive/2026"));
+    assert!(lines.contains(&"exclude_pattern=node_modules/"));
+    assert!(lines.contains(&"exclude_pattern=*.tmp"));
+    assert!(lines.contains(&"network_folder=nas.local|Media||/Volumes/Media|Media|daily:04:00"));
+    assert!(lines.contains(
+        &"network_folder=nas.local|Backups|Weekly|/Volumes/Backups/Weekly|Weekly|every:6"
+    ));
+    assert!(lines.contains(&"automatic_update_checks=false"));
+    let order: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with("left_out="))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "left_out=/Users/me/Library/Caches",
+            "left_out=/Volumes/Media/Archive"
+        ],
+        "the list keeps its order"
+    );
+}
+
+#[test]
+fn files_from_before_0_7_load_with_the_new_keys_at_their_defaults() {
+    let s = Settings::parse("hotkey=option+space\nlaunch_at_login=true\n");
+    assert!(s.launch_at_login);
+    assert!(s.left_out_folders.is_empty());
+    assert!(s.name_patterns.is_empty());
+    assert!(s.network_folders.is_empty());
+    assert!(s.automatic_update_checks);
+}
+
+#[test]
+fn awkward_paths_and_patterns_round_trip_through_the_file() {
+    let s = Settings {
+        left_out_folders: vec![
+            PathBuf::from("/Users/me/Virtual Machines"),
+            PathBuf::from(" /leading and trailing "),
+            PathBuf::from("/line\nbreak=equals%percent"),
+            PathBuf::from("/Users/me/Caf\u{e9}"),
+        ],
+        added_back_folders: vec![PathBuf::from("/line\nbreak=equals%percent/inner")],
+        name_patterns: vec![
+            "#recycle/".to_owned(),
+            "a b*".to_owned(),
+            "100%.tmp".to_owned(),
+        ],
+        ..Settings::default()
+    };
+    let text = s.to_text();
+    assert!(
+        text.lines().all(|l| l.is_empty() || l.contains('=')),
+        "{text}"
+    );
+    assert_eq!(Settings::parse(&text), s);
+}
+
+#[test]
+fn bad_entries_are_skipped_and_a_bad_switch_falls_back_to_on() {
+    let s = Settings::parse(
+        "left_out=\nexclude_pattern=!negated\nexclude_pattern=\nexclude_pattern=ok/\n\
+         exclude_pattern=*\nexclude_pattern=a//b\nexclude_pattern=..\n\
+         network_folder=broken\nautomatic_update_checks=maybe\n",
+    );
+    assert!(s.left_out_folders.is_empty());
+    assert_eq!(s.name_patterns, ["ok/"]);
+    assert!(s.network_folders.is_empty());
+    assert!(s.automatic_update_checks);
+}
+
+#[test]
+fn the_new_lists_survive_a_save_and_load() {
+    let dir = TempDir::new("exclude-lists");
+    let path = dir.path.join("settings");
+    custom().save(&path).unwrap();
+    assert_eq!(Settings::load(&path).unwrap(), custom());
 }

@@ -64,14 +64,14 @@
 //!
 //! The scanner is read-only.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use fx_fs::VolumeEnumerator;
+use fx_fs::{Exclusions, VolumeEnumerator};
 use fx_model::{Entry, EntryFlags, EntryKind, FileKey, VolumeId};
 
 use crate::attrbuf;
 use crate::budget;
-use crate::scan::{ScanOptions, ScannedEntry, scan_streaming};
+use crate::scan::{ScanOptions, ScannedEntry, scan_streaming, scan_streaming_with_rules};
 
 /// `UF_IMMUTABLE` (`sys/stat.h`).
 const UF_IMMUTABLE: u32 = 0x0000_0002;
@@ -133,15 +133,25 @@ fn to_entry(e: &ScannedEntry, parent: FileKey) -> Entry {
     }
 }
 
-impl VolumeEnumerator for MacScanner {
-    fn enumerate(&self, root: &Path, sink: &mut dyn FnMut(Entry)) -> fx_fs::Result<()> {
+impl MacScanner {
+    /// Walks `root` with the optional folder `rules`, streaming the
+    /// entries to `sink`; returns the entries a pattern of `rules` pruned.
+    fn walk(
+        &self,
+        root: &Path,
+        rules: Option<&Exclusions>,
+        sink: &mut dyn FnMut(Entry),
+    ) -> fx_fs::Result<Vec<(PathBuf, bool)>> {
         let opts = self.opts.clone();
         let (tx, rx) = budget::channel::<Vec<ScannedEntry>>(opts.stream_budget);
         std::thread::scope(|s| {
             // The walk owns the sender: when it ends, the channel closes and
             // the loop below finishes. A sink that panics drops the
             // receiver, which releases a walk waiting for room.
-            let walk = s.spawn(move || scan_streaming(root, &opts, &tx));
+            let walk = s.spawn(move || match rules {
+                Some(rules) => scan_streaming_with_rules(root, &opts, rules, &tx).map(|r| r.pruned),
+                None => scan_streaming(root, &opts, &tx).map(|_| Vec::new()),
+            });
             for batch in rx {
                 for e in &batch {
                     let (dev, id) = e.parent_key;
@@ -149,9 +159,32 @@ impl VolumeEnumerator for MacScanner {
                 }
             }
             match walk.join() {
-                Ok(result) => result.map(|_| ()),
+                Ok(result) => result,
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         })
+    }
+}
+
+impl VolumeEnumerator for MacScanner {
+    fn enumerate(&self, root: &Path, sink: &mut dyn FnMut(Entry)) -> fx_fs::Result<()> {
+        self.walk(root, None, sink).map(|_| ())
+    }
+
+    /// Walks with the folder rules checked before descending, like the
+    /// options' exclusions (run 2.29): only the folders on the path down
+    /// to a folder added back inside a left-out one are read. The pruned
+    /// entries are reported once the walk ends.
+    fn enumerate_with_rules(
+        &self,
+        root: &Path,
+        rules: &Exclusions,
+        sink: &mut dyn FnMut(Entry),
+        pruned: &mut dyn FnMut(&Path, bool),
+    ) -> fx_fs::Result<()> {
+        for (path, is_dir) in self.walk(root, Some(rules), sink)? {
+            pruned(&path, is_dir);
+        }
+        Ok(())
     }
 }

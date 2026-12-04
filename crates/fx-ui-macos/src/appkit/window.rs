@@ -64,6 +64,7 @@ mod classes;
 mod context_menu;
 #[cfg(debug_assertions)]
 mod debug_script;
+mod hop;
 pub mod paint;
 #[cfg(feature = "measure")]
 mod probes;
@@ -71,11 +72,17 @@ mod quick_look;
 mod resident;
 mod ribbon;
 mod settings_controls;
+mod settings_tabs;
+mod settings_widgets;
 mod settings_window;
 mod status;
 pub mod surfaces;
 mod views;
 
+pub(crate) use hop::on_main;
+#[cfg(test)]
+pub(crate) use hop::status_activity_of;
+pub(crate) use hop::{StatusPart, set_status_activity};
 pub use resident::{FullIndexSwitch, OpenFullIndex, ResidentConfig};
 
 use std::ffi::CString;
@@ -102,7 +109,7 @@ use crate::APP_NAME;
 use crate::actions::DRAG_OPERATION_MASK;
 use crate::build_info::BuildInfo;
 use crate::main_layout::initial_size;
-use crate::main_menu::{Item, MenuKind, Shortcut, main_menu};
+use crate::main_menu::{Command, Item, MenuKind, Shortcut, main_menu_with_updates};
 use crate::notices::{THIRD_PARTY_NOTICES, about_credits};
 use crate::source::ResultsSource;
 use crate::theme::metrics;
@@ -252,13 +259,14 @@ pub fn run(config: WindowConfig) -> Result<(), WindowError> {
     Ok(())
 }
 
-/// Renders [`main_menu`] as the app's menu bar and makes its Window menu
+/// Renders [`main_menu_with_updates`] as the app's menu bar and makes its Window menu
 /// the windows menu, which AppKit fills with the open windows. Items send
 /// their action to the first responder that answers it (Settings… reaches
 /// the window controller as the app delegate); AppKit disables the rest.
 fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, settings: bool) {
     let menu_bar = NSMenu::new(mtm);
-    for submenu in main_menu(APP_NAME, settings) {
+    let updates = super::updates::available();
+    for submenu in main_menu_with_updates(APP_NAME, settings, updates) {
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&submenu.title));
         for item in &submenu.items {
             let (title, command) = match item {
@@ -287,6 +295,15 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, settings: bool)
             };
             if let Some(mask) = mask {
                 entry.setKeyEquivalentModifierMask(mask);
+            }
+            if command == Command::CheckForUpdates {
+                // Sparkle's controller answers the item and greys it out
+                // while a check runs.
+                if let Some(target) = super::updates::menu_target() {
+                    // SAFETY: the controller implements
+                    // `-checkForUpdates:` and the app keeps it alive.
+                    unsafe { entry.setTarget(Some(&target)) };
+                }
             }
             menu.addItem(&entry);
         }

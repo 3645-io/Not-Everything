@@ -17,14 +17,24 @@
 //! on failure (a partly written bundle is left in place).
 //! [`dir_size`] sums the file sizes under a directory, for recording the
 //! bundle size.
+//!
+//! [`write_product_bundle`] can also put Sparkle in the product bundle
+//! ([`BundleUpdates`]): `Contents/Frameworks/Sparkle.framework`, cut down
+//! to arm64 without the parts a sandboxed app needs (its XPC services,
+//! headers and module maps), and the Sparkle keys in `Info.plist`
+//! ([`crate::updates::info_plist_entries`]). [`sign`] signs the framework
+//! from the inside out before the app.
 
 #![forbid(unsafe_code)]
 
+use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use fx_channel::Channel;
+
+use crate::updates::{self, PlistValue};
 
 /// The third-party notices' file name in the product bundle's
 /// `Contents/Resources`.
@@ -41,6 +51,47 @@ pub const BUILD_NUMBER: u32 = match fx_channel::build_number(env!("CARGO_PKG_VER
     Some(n) => n,
     None => panic!("the workspace version must be X.Y.Z with the minor and patch parts below 100"),
 };
+
+/// The `CFBundleVersion` of a bundle: `build` (the package version's build
+/// number, [`BUILD_NUMBER`]) for the release, and for a Preview build
+/// `build.N` with its candidate's or beta's number, so a release candidate's
+/// update replaces the previous candidate (`700.1`, `700.2`: Sparkle
+/// compares the numbers part by part) while the release stays `700`.
+pub fn bundle_version(channel: Channel, number: u32, build: u32) -> String {
+    if channel.is_preview() {
+        format!("{build}.{number}")
+    } else {
+        build.to_string()
+    }
+}
+
+/// Sparkle in a product bundle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleUpdates {
+    /// The `Sparkle.framework` folder to copy in (from Sparkle's release
+    /// download, `scripts/fetch-sparkle.sh`).
+    pub framework: PathBuf,
+    /// The EdDSA public key updates are signed with
+    /// ([`updates::public_key_is_valid`]).
+    pub public_key: String,
+    /// Also allow plain-HTTP feeds on the local network
+    /// (`NSAllowsLocalNetworking`), for the round-trip test with the
+    /// `measure` build's `--update-feed`. Never set for a shipped build.
+    pub local_networking: bool,
+}
+
+/// What of the framework a bundle keeps: names left out wherever they occur
+/// (the XPC services serve sandboxed apps only; the headers and module maps
+/// are for building against it).
+const FRAMEWORK_LEFT_OUT: [&str; 4] = ["XPCServices", "Headers", "PrivateHeaders", "Modules"];
+
+/// The framework's own executables, cut down to arm64 when they are
+/// universal.
+const FRAMEWORK_EXECUTABLES: [&str; 3] = [
+    "Versions/B/Sparkle",
+    "Versions/B/Autoupdate",
+    "Versions/B/Updater.app/Contents/MacOS/Updater",
+];
 
 /// An app icon for the bundle, as `actool` compiles an Icon Composer icon.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +175,28 @@ pub fn write_app_bundle_with_icon(
     write_bundle(out_dir, exe_path, name, bundle_id, Some(icon))
 }
 
+/// [`write_app_bundle_with_icon`] that also puts Sparkle in the bundle when
+/// `updates` is given: the framework copied into `Contents/Frameworks`
+/// (cut down as [`BundleUpdates`] says) and the Sparkle keys of this
+/// build's channel in `Info.plist`.
+///
+/// # Errors
+///
+/// As [`write_app_bundle_with_icon`], plus `InvalidInput`, before anything
+/// is created, for a build whose channel has no feed (a beta has no
+/// updater), a public key that is not valid and a framework folder that
+/// does not hold `Sparkle.framework`'s `Versions/B/Sparkle`.
+pub fn write_product_bundle(
+    out_dir: &Path,
+    exe_path: &Path,
+    name: &str,
+    bundle_id: &str,
+    icon: &BundleIcon,
+    updates: Option<&BundleUpdates>,
+) -> io::Result<PathBuf> {
+    write_bundle_with(out_dir, exe_path, name, bundle_id, Some(icon), updates)
+}
+
 fn write_bundle(
     out_dir: &Path,
     exe_path: &Path,
@@ -131,8 +204,37 @@ fn write_bundle(
     bundle_id: &str,
     icon: Option<&BundleIcon>,
 ) -> io::Result<PathBuf> {
+    write_bundle_with(out_dir, exe_path, name, bundle_id, icon, None)
+}
+
+fn write_bundle_with(
+    out_dir: &Path,
+    exe_path: &Path,
+    name: &str,
+    bundle_id: &str,
+    icon: Option<&BundleIcon>,
+    updates: Option<&BundleUpdates>,
+) -> io::Result<PathBuf> {
     validate_name(name)?;
     validate_bundle_id(bundle_id)?;
+    let sparkle_keys = match updates {
+        Some(u) => {
+            if updates::feed_url(Channel::CURRENT).is_none() {
+                return Err(invalid(
+                    "a beta has no update feed, so its bundle holds no updater".to_string(),
+                ));
+            }
+            if !fs::metadata(u.framework.join("Versions/B/Sparkle")).is_ok_and(|m| m.is_file()) {
+                return Err(invalid(format!(
+                    "{} is not a Sparkle.framework (no Versions/B/Sparkle)",
+                    u.framework.display()
+                )));
+            }
+            updates::info_plist_entries(Channel::CURRENT, &u.public_key)
+                .map_err(|e| invalid(e.to_string()))?
+        }
+        None => Vec::new(),
+    };
 
     let exe_meta = fs::metadata(exe_path)?;
     if !exe_meta.is_file() {
@@ -191,7 +293,22 @@ fn write_bundle(
         )?;
     }
 
-    let plist = info_plist(name, bundle_id, exe_name, icon.map(|i| i.name.as_str()));
+    if let Some(u) = updates {
+        let frameworks = contents.join("Frameworks");
+        fs::create_dir(&frameworks)?;
+        copy_framework(&u.framework, &frameworks.join("Sparkle.framework"))?;
+    }
+
+    let plist = info_plist_for(
+        name,
+        bundle_id,
+        exe_name,
+        icon.map(|i| i.name.as_str()),
+        Channel::CURRENT,
+        fx_channel::CURRENT_NUMBER,
+        &sparkle_keys,
+        updates.is_some_and(|u| u.local_networking),
+    );
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -264,8 +381,126 @@ pub fn sign(app: &Path, signer: Signer<'_>) -> io::Result<()> {
             )))
         }
     };
+    // Sparkle's code is signed from the inside out, before the app seals it.
+    for nested in sparkle_code(app)? {
+        let out = std::process::Command::new("/usr/bin/codesign")
+            .args(sign_args(signer))
+            .arg(&nested)
+            .output()?;
+        if !out.status.success() {
+            return Err(io::Error::other(format!(
+                "codesign {}: {}",
+                nested.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+    }
     codesign(&sign_args(signer))?;
     codesign(&["--verify", "--deep", "--strict"])
+}
+
+/// The pieces of Sparkle in the bundle `app`, in the order they are signed:
+/// the installer tool, the updater app, then the framework itself. Empty for
+/// a bundle without Sparkle.
+#[cfg(target_os = "macos")]
+fn sparkle_code(app: &Path) -> io::Result<Vec<PathBuf>> {
+    let framework = app.join("Contents").join(updates::FRAMEWORK_DIR);
+    let versions = framework.join("Versions");
+    if !versions.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in fs::read_dir(&versions)? {
+        let entry = entry?;
+        // `Current` is a link to the version folder.
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let version = entry.path();
+        for part in ["Autoupdate", "Updater.app"] {
+            if version.join(part).exists() {
+                out.push(version.join(part));
+            }
+        }
+    }
+    out.sort();
+    out.push(framework);
+    Ok(out)
+}
+
+/// Copies the Sparkle framework `from` to `to` (a new path): symbolic links
+/// stay links, [`FRAMEWORK_LEFT_OUT`] is skipped, and the universal
+/// executables are cut down to arm64 ([`FRAMEWORK_EXECUTABLES`]).
+fn copy_framework(from: &Path, to: &Path) -> io::Result<()> {
+    copy_tree(from, to)?;
+    for exe in FRAMEWORK_EXECUTABLES {
+        let (src, dst) = (from.join(exe), to.join(exe));
+        if src.is_file() {
+            thin_to_arm64(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the folder `from` to the new folder `to`, links as links.
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|n| FRAMEWORK_LEFT_OUT.contains(&n))
+        {
+            continue;
+        }
+        let (src, dst) = (entry.path(), to.join(&name));
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(fs::read_link(&src)?, &dst)?;
+            #[cfg(not(unix))]
+            return Err(io::Error::other("links are copied on Unix only"));
+        } else if kind.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else {
+            fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites `dst`, a copy of the executable `src`, as its arm64 slice when
+/// `src` is universal (`lipo`, macOS only).
+fn thin_to_arm64(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let archs = std::process::Command::new("/usr/bin/lipo")
+            .arg("-archs")
+            .arg(src)
+            .output()?;
+        let archs = String::from_utf8_lossy(&archs.stdout).into_owned();
+        let archs: Vec<&str> = archs.split_whitespace().collect();
+        if archs.len() > 1 && archs.contains(&"arm64") {
+            // `dst` was copied by `copy_tree`; `lipo` writes it again, thin.
+            let out = std::process::Command::new("/usr/bin/lipo")
+                .args(["-thin", "arm64"])
+                .arg(src)
+                .arg("-output")
+                .arg(dst)
+                .output()?;
+            if !out.status.success() {
+                return Err(io::Error::other(format!(
+                    "lipo {}: {}",
+                    src.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )));
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (src, dst);
+    Ok(())
 }
 
 /// Signs the bundle at `app` ad hoc: [`sign`] with [`Signer::AdHoc`].
@@ -313,7 +548,35 @@ pub fn dir_size(path: &Path) -> io::Result<u64> {
 
 /// The XML property list for the bundle; `icon` is the icon's name, if it
 /// has one.
+#[cfg(test)]
 fn info_plist(name: &str, bundle_id: &str, exe_name: &str, icon: Option<&str>) -> String {
+    info_plist_for(
+        name,
+        bundle_id,
+        exe_name,
+        icon,
+        Channel::CURRENT,
+        fx_channel::CURRENT_NUMBER,
+        &[],
+        false,
+    )
+}
+
+/// The plist for a build of `channel` and candidate or beta `number`,
+/// with the Sparkle keys `sparkle` ([`updates::info_plist_entries`]) and,
+/// when `local_networking` is set, App Transport Security's local-network
+/// exception (the round-trip test's plain-HTTP feed).
+#[allow(clippy::too_many_arguments)]
+pub fn info_plist_for(
+    name: &str,
+    bundle_id: &str,
+    exe_name: &str,
+    icon: Option<&str>,
+    channel: Channel,
+    number: u32,
+    sparkle: &[(&'static str, PlistValue)],
+    local_networking: bool,
+) -> String {
     let string = |key: &str, value: &str| {
         format!(
             "\t<key>{key}</key>\n\t<string>{}</string>\n",
@@ -336,12 +599,31 @@ fn info_plist(name: &str, bundle_id: &str, exe_name: &str, icon: Option<&str>) -
         "CFBundleShortVersionString",
         env!("CARGO_PKG_VERSION"),
     ));
-    s.push_str(&string("CFBundleVersion", &BUILD_NUMBER.to_string()));
+    s.push_str(&string(
+        "CFBundleVersion",
+        &bundle_version(channel, number, BUILD_NUMBER),
+    ));
     s.push_str(&string("LSMinimumSystemVersion", MIN_MACOS_VERSION));
     s.push_str("\t<key>NSHighResolutionCapable</key>\n\t<true/>\n");
     if let Some(icon) = icon {
         s.push_str(&string("CFBundleIconFile", icon));
         s.push_str(&string("CFBundleIconName", icon));
+    }
+    for (key, value) in sparkle {
+        match value {
+            PlistValue::Text(text) => s.push_str(&string(key, text)),
+            PlistValue::Bool(on) => {
+                let _ = write!(s, "\t<key>{key}</key>\n\t<{on}/>\n");
+            }
+            PlistValue::Integer(n) => {
+                let _ = write!(s, "\t<key>{key}</key>\n\t<integer>{n}</integer>\n");
+            }
+        }
+    }
+    if local_networking {
+        s.push_str(
+            "\t<key>NSAppTransportSecurity</key>\n\t<dict>\n\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n\t</dict>\n",
+        );
     }
     s.push_str("</dict>\n</plist>\n");
     s

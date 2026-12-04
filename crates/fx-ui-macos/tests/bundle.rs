@@ -33,7 +33,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fx_channel::Channel;
 use fx_ui_macos::bundle::{
-    BundleIcon, dir_size, product_icon, write_app_bundle, write_app_bundle_with_icon,
+    BundleIcon, BundleUpdates, dir_size, info_plist_for, product_icon, write_app_bundle,
+    write_app_bundle_with_icon, write_product_bundle,
 };
 #[cfg(target_os = "macos")]
 use fx_ui_macos::bundle::{Signer, sign, sign_ad_hoc};
@@ -781,4 +782,337 @@ fn a_developer_id_signature_is_ready_for_notarization() {
     );
     assert!(req.contains("anchor apple generic"), "{req}");
     assert!(req.contains("certificate leaf[subject.OU]"), "{req}");
+}
+
+// ---------------------------------------------------------------------------
+// Sparkle in the product bundle.
+// ---------------------------------------------------------------------------
+
+const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+/// A fake `Sparkle.framework` laid out like the real one: a version folder
+/// `B` with the executable, the installer tool, the updater app, the XPC
+/// services and the headers, and the links a framework has.
+fn fake_framework(dir: &Path) -> PathBuf {
+    let fw = dir.join("src").join("Sparkle.framework");
+    let b = fw.join("Versions/B");
+    for sub in [
+        "Resources",
+        "Headers",
+        "PrivateHeaders",
+        "Modules",
+        "XPCServices/Downloader.xpc/Contents",
+        "Updater.app/Contents/MacOS",
+    ] {
+        fs::create_dir_all(b.join(sub)).unwrap();
+    }
+    for file in [
+        "Sparkle",
+        "Autoupdate",
+        "Resources/Info.plist",
+        "Headers/Sparkle.h",
+        "PrivateHeaders/Private.h",
+        "Modules/module.modulemap",
+        "XPCServices/Downloader.xpc/Contents/Info.plist",
+        "Updater.app/Contents/MacOS/Updater",
+    ] {
+        fs::write(b.join(file), file.as_bytes()).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("B", fw.join("Versions/Current")).unwrap();
+        for name in [
+            "Sparkle",
+            "Autoupdate",
+            "Resources",
+            "Headers",
+            "XPCServices",
+            "Updater.app",
+        ] {
+            symlink(format!("Versions/Current/{name}"), fw.join(name)).unwrap();
+        }
+    }
+    fw
+}
+
+fn updates_for(fw: PathBuf) -> BundleUpdates {
+    BundleUpdates {
+        framework: fw,
+        public_key: KEY.to_string(),
+        local_networking: false,
+    }
+}
+
+#[test]
+fn a_bundle_without_sparkle_has_no_updater() {
+    let tmp = TempDir::new("no-sparkle");
+    let exe = fake_exe(&tmp.path, "fx-ui-macos");
+    let app = write_app_bundle_with_icon(
+        &tmp.path,
+        &exe,
+        APP_NAME,
+        APP_BUNDLE_ID,
+        &fake_icon(&tmp.path),
+    )
+    .unwrap();
+    assert!(!app.join("Contents/Frameworks").exists());
+    let plist = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+    for key in ["SUFeedURL", "SUPublicEDKey", "NSAppTransportSecurity"] {
+        assert!(!plist.contains(key), "{key} in a bundle without Sparkle");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bundle_with_sparkle_holds_a_cut_down_framework_and_the_keys() {
+    // Only a build of the release or the release-candidate channel has a
+    // feed; a beta build refuses.
+    if Channel::CURRENT == Channel::Beta {
+        return;
+    }
+    let tmp = TempDir::new("sparkle");
+    let exe = fake_exe(&tmp.path, "fx-ui-macos");
+    let fw = fake_framework(&tmp.path);
+    let app = write_product_bundle(
+        &tmp.path,
+        &exe,
+        APP_NAME,
+        APP_BUNDLE_ID,
+        &fake_icon(&tmp.path),
+        Some(&updates_for(fw)),
+    )
+    .unwrap();
+
+    let got = app.join("Contents/Frameworks/Sparkle.framework");
+    assert!(got.join("Versions/B/Sparkle").is_file());
+    assert!(got.join("Versions/B/Autoupdate").is_file());
+    assert!(
+        got.join("Versions/B/Updater.app/Contents/MacOS/Updater")
+            .is_file()
+    );
+    assert!(got.join("Versions/B/Resources/Info.plist").is_file());
+    // Left out: what only a sandboxed app or a compiler needs.
+    for gone in [
+        "XPCServices",
+        "Headers",
+        "PrivateHeaders",
+        "Modules",
+        "Versions/B/XPCServices",
+        "Versions/B/Headers",
+        "Versions/B/PrivateHeaders",
+        "Versions/B/Modules",
+    ] {
+        assert!(
+            fs::symlink_metadata(got.join(gone)).is_err(),
+            "{gone} must be left out"
+        );
+    }
+    // The framework's links stay links.
+    assert_eq!(
+        fs::read_link(got.join("Versions/Current")).unwrap(),
+        Path::new("B")
+    );
+    assert_eq!(
+        fs::read_link(got.join("Sparkle")).unwrap(),
+        Path::new("Versions/Current/Sparkle")
+    );
+
+    let plist = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+    assert_eq!(
+        plist_value(&plist, "SUPublicEDKey"),
+        format!("<string>{KEY}</string>")
+    );
+    assert_eq!(
+        plist_value(&plist, "SUFeedURL"),
+        format!(
+            "<string>{}</string>",
+            fx_ui_macos::updates::feed_url(Channel::CURRENT).unwrap()
+        )
+    );
+    assert_eq!(
+        plist_value(&plist, "SUScheduledCheckInterval"),
+        "<integer>86400</integer>"
+    );
+    assert_eq!(plist_value(&plist, "SUEnableAutomaticChecks"), "<true/>");
+    assert_eq!(plist_value(&plist, "SUAutomaticallyUpdate"), "<false/>");
+    assert_eq!(plist_value(&plist, "SUEnableSystemProfiling"), "<false/>");
+    assert!(!plist.contains("NSAppTransportSecurity"));
+}
+
+#[test]
+fn sparkle_with_a_bad_key_or_framework_is_refused_before_anything_is_created() {
+    let tmp = TempDir::new("sparkle-bad");
+    let exe = fake_exe(&tmp.path, "fx-ui-macos");
+    let icon = fake_icon(&tmp.path);
+    let good = fake_framework(&tmp.path);
+    let out = tmp.path.join("out");
+    fs::create_dir_all(&out).unwrap();
+    for updates in [
+        BundleUpdates {
+            public_key: String::new(),
+            ..updates_for(good.clone())
+        },
+        BundleUpdates {
+            public_key: "short".to_string(),
+            ..updates_for(good.clone())
+        },
+        updates_for(tmp.path.join("missing/Sparkle.framework")),
+        updates_for(tmp.path.join("bin")),
+    ] {
+        let e = write_product_bundle(&out, &exe, APP_NAME, APP_BUNDLE_ID, &icon, Some(&updates))
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput, "{updates:?}: {e}");
+        assert!(
+            entries(&out).is_empty(),
+            "{updates:?} left {:?}",
+            entries(&out)
+        );
+    }
+}
+
+#[test]
+fn a_preview_build_s_plist_names_its_own_feed_and_a_build_per_candidate() {
+    let build = expected_build_number(env!("CARGO_PKG_VERSION"));
+    for (channel, number, version, feed) in [
+        (
+            Channel::Rc,
+            1,
+            format!("{build}.1"),
+            fx_ui_macos::updates::PREVIEW_FEED_URL,
+        ),
+        (
+            Channel::Rc,
+            2,
+            format!("{build}.2"),
+            fx_ui_macos::updates::PREVIEW_FEED_URL,
+        ),
+        (
+            Channel::Release,
+            0,
+            build.to_string(),
+            fx_ui_macos::updates::RELEASE_FEED_URL,
+        ),
+    ] {
+        let keys = fx_ui_macos::updates::info_plist_entries(channel, KEY).unwrap();
+        let plist = info_plist_for(
+            channel.app_name(),
+            channel.bundle_id(),
+            channel.app_name(),
+            Some("AppIcon"),
+            channel,
+            number,
+            &keys,
+            false,
+        );
+        assert_eq!(
+            plist_value(&plist, "CFBundleVersion"),
+            format!("<string>{version}</string>"),
+            "{channel:?} {number}"
+        );
+        assert_eq!(
+            plist_value(&plist, "SUFeedURL"),
+            format!("<string>{feed}</string>")
+        );
+        if channel.is_preview() {
+            assert!(
+                !plist.contains(fx_ui_macos::updates::RELEASE_FEED_URL),
+                "a Preview plist must never name the release feed:\n{plist}"
+            );
+        }
+        assert_eq!(plist.matches("<key>SUFeedURL</key>").count(), 1);
+    }
+}
+
+#[test]
+fn a_beta_plist_has_no_sparkle_keys() {
+    let keys = fx_ui_macos::updates::info_plist_entries(Channel::Beta, KEY).unwrap();
+    let plist = info_plist_for(
+        "Not-Everything Preview",
+        "io.3645.not-everything.preview",
+        "Not-Everything Preview",
+        None,
+        Channel::Beta,
+        1,
+        &keys,
+        false,
+    );
+    assert!(!plist.contains("<key>SU"), "{plist}");
+}
+
+#[test]
+fn the_local_networking_exception_is_written_only_when_asked() {
+    let keys = fx_ui_macos::updates::info_plist_entries(Channel::Rc, KEY).unwrap();
+    let plist_with = |on| {
+        info_plist_for(
+            "Not-Everything Preview",
+            "io.3645.not-everything.preview",
+            "Not-Everything Preview",
+            None,
+            Channel::Rc,
+            1,
+            &keys,
+            on,
+        )
+    };
+    assert!(!plist_with(false).contains("NSAppTransportSecurity"));
+    let on = plist_with(true);
+    assert!(on.contains("<key>NSAllowsLocalNetworking</key>"));
+    assert!(!on.contains("NSAllowsArbitraryLoads"));
+}
+
+/// With the real framework (`NE_SPARKLE_DIR`, the folder
+/// `scripts/fetch-sparkle.sh` unpacks), a bundle holds only arm64 code and
+/// no XPC services, and signs ad hoc from the inside out so
+/// `codesign --verify --deep --strict` passes. Skipped without it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_real_framework_is_thinned_and_signs_inside_out() {
+    let Some(dir) = std::env::var_os("NE_SPARKLE_DIR") else {
+        return;
+    };
+    if Channel::CURRENT == Channel::Beta {
+        return;
+    }
+    let tmp = TempDir::new("sparkle-real");
+    let exe = real_exe(&tmp.path);
+    let app = write_product_bundle(
+        &tmp.path,
+        &exe,
+        APP_NAME,
+        APP_BUNDLE_ID,
+        &product_icon(),
+        Some(&updates_for(PathBuf::from(dir).join("Sparkle.framework"))),
+    )
+    .unwrap();
+    let fw = app.join("Contents/Frameworks/Sparkle.framework");
+    for exe in [
+        "Versions/B/Sparkle",
+        "Versions/B/Autoupdate",
+        "Versions/B/Updater.app/Contents/MacOS/Updater",
+    ] {
+        let out = std::process::Command::new("/usr/bin/lipo")
+            .arg("-archs")
+            .arg(fw.join(exe))
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "arm64",
+            "{exe}"
+        );
+    }
+    assert!(!fw.join("Versions/B/XPCServices").exists());
+    sign(&app, Signer::AdHoc).unwrap();
+    for part in [
+        "Contents/Frameworks/Sparkle.framework",
+        "Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app",
+    ] {
+        let out = codesign(&["--verify", "--deep", "--strict"], &app.join(part));
+        assert!(
+            out.status.success(),
+            "{part}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

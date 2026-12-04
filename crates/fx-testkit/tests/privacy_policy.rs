@@ -2,7 +2,9 @@
 //! into it. Every tracked text file is checked for
 //!
 //! - email addresses other than the project's public contact, noreply
-//!   addresses and examples (an address inside a link is part of the link);
+//!   addresses and examples (an address inside a link is part of the link;
+//!   a third-party licence keeps its authors' addresses as it ships, see
+//!   [`LICENCE_AUTHOR_EMAILS`]);
 //! - the home folder of whoever runs the tests (`$HOME`), and the scratch
 //!   paths tools derive from it (`/Users/jo` becomes `-Users-jo-`); tests
 //!   and docs use sample users such as `/Users/me`, so a run whose home is
@@ -33,6 +35,15 @@ const SELF: &str = "crates/fx-testkit/tests/privacy_policy.rs";
 
 /// The project's public contact and the noreply addresses commits use.
 const ALLOWED_EMAILS: [&str; 3] = ["ne@3645.io", "noreply@anthropic.com", "noreply@github.com"];
+
+/// Authors' addresses inside third-party licence texts the builds ship.
+/// A licence's notice is kept as it ships, so these are allowed, each only
+/// in the files that carry that licence.
+const LICENCE_AUTHOR_EMAILS: [(&str, &str); 2] = [
+    // The portable Ed25519 in Sparkle's licence file.
+    ("THIRD-PARTY-NOTICES.md", "orsonpeters@gmail.com"),
+    ("about.hbs", "orsonpeters@gmail.com"),
+];
 
 /// Domains whose addresses are never anyone's private address.
 const ALLOWED_EMAIL_DOMAINS: [&str; 2] = ["users.noreply.github.com", "example.com"];
@@ -222,11 +233,23 @@ fn scan(check: impl Fn(&str) -> Vec<String>) -> Option<Vec<String>> {
     )
 }
 
+/// Whether a finding of [`scan`] (`path: address`) is a licence author's
+/// address in a file that carries that licence.
+fn is_licence_author(finding: &str) -> bool {
+    LICENCE_AUTHOR_EMAILS
+        .iter()
+        .any(|(path, address)| finding == format!("{path}: {address}"))
+}
+
 #[test]
 fn tracked_files_hold_no_private_email_addresses() {
     let Some(found) = scan(private_emails) else {
         return;
     };
+    let found: Vec<String> = found
+        .into_iter()
+        .filter(|f| !is_licence_author(f))
+        .collect();
     assert!(
         found.is_empty(),
         "{}",
@@ -329,6 +352,9 @@ fn the_checks_find_what_they_look_for() {
     );
     assert!(private_emails("ne@3645.io a@users.noreply.github.com b@example.com").is_empty());
     assert!(private_emails("icon_128x128@2x.png").is_empty());
+    // A licence author's address passes only in the files with that licence.
+    assert!(is_licence_author("about.hbs: orsonpeters@gmail.com"));
+    assert!(!is_licence_author("README.md: orsonpeters@gmail.com"));
     assert!(private_emails("https://lore.kernel.org/x/1-jo@corp.com/").is_empty());
     assert!(private_emails("git@github.com:owner/repo.git").is_empty());
     assert!(private_emails("ssh://git@github.com/owner/repo.git").is_empty());
