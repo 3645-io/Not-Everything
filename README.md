@@ -49,8 +49,10 @@ The bundle is signed ad hoc, so each new build needs Full Disk Access granted ag
 The first launch scans the disk (about 10 to 15 s for 2M files); later launches load the
 saved index and keep it current with FSEvents. Not-Everything has a Dock icon, its own menu bar and
 a menu-bar item; Option+Space shows the window, and closing the window keeps the app running
-until you quit it. **Settings…** (Cmd+,) switches between light and dark and picks the Dock
-icon from the approved designs. Without Full Disk Access the app
+until you quit it. **Settings…** (Cmd+,) has five tabs: General (the summon shortcut, Launch
+at Login, Your files first and Full Disk Access), Exclude (folders and names left out of
+search), Network (network folders and their rescans), Appearance (light or dark, and the Dock
+icon from the approved designs) and Updates. Without Full Disk Access the app
 skips the folders macOS protects (Desktop, Documents, Downloads, Mail and so on) so no
 consent prompts appear; grant Full Disk Access in System Settings › Privacy & Security to
 index them. The `not-everything` command's options and exit codes are in
