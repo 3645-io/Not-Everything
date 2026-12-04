@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.7.0: automatic updates, folders to leave out, network folders (December 2026)
+
+Not-Everything now updates itself after asking you, lets you leave folders and names out of search without indexing again, and searches network folders on a server or NAS. Its settings are now five tabs. Signed and notarized. Apple silicon only, macOS 13 or later.
+
+### Before you update
+
+- **Install this one by hand.** 0.6.0 has no updater: open the disk image and replace the app as before. From 0.7.0 on, Not-Everything checks for updates once a day and installs one only when you say so.
+- **Nothing else to do.** Full Disk Access, Launch at Login, your hotkey, your settings and your index carry over from 0.6.0.
+
+### New
+
+- **Automatic updates.** Once a day Not-Everything checks `updates.3645.io` for a new version and, if there is one, shows what's new and asks before installing it. Every update is signed twice, with the project's update key and with its Apple Developer ID, and the app installs nothing that fails either check; Full Disk Access carries over. The check sends no identifier and nothing about your files: the server sees what any web request shows, and the app's name and version. Turn the daily check off, or check now, on the Updates tab, or choose Check for Updates… in the menu.
+- **Leave folders and files out of search.** On the Exclude tab, choose folders to leave out, folders inside them to add back, and names to leave out everywhere, such as `node_modules/` or `*.log`, or a whole profile (JavaScript, Python, Rust, Xcode, Version control, NAS, Caches). Changes apply in seconds without indexing again: what you leave out goes at once, and only what comes back is scanned, while search keeps working. A pattern the app can't use is refused, with the reason.
+- **Network folders.** On the Network tab, add a folder on a share this Mac has mounted (SMB, AFP, NFS or WebDAV) and it is searched like your own files. Other computers change a share's files without telling the Mac, so each folder is rescanned on a schedule: every 1, 2, 6 or 12 hours, every day at a set time (04:00 to start), or only when you press Rescan Now; Rescan Network Folders in the menu rescans them all. Search keeps the last scan while a rescan runs, and the status bar shows its progress. Not-Everything only lists a share's folders: it never opens or downloads files, never mounts a share and never asks for a password. When a share is ejected or stops answering, its items are hidden, not deleted, and come back when it returns. Folders and names you leave out apply on shares too. Network folders need Full Disk Access; without it the Network tab says so.
+- **Settings in five tabs:** General, Exclude, Network, Appearance and Updates.
+
+### Fixed
+
+- **The size example matches what it says.** The no-matches screen's example is now `size:>=10mb`, "10 MB or larger"; `size:>10mb` matched only files of 11 MB or more, because a size as typed stands for a range at the precision it was written with.
+- **About shows the build number** of a release candidate, such as 700.1, instead of "(700)".
+
+### Known limits
+
+- **Going back to 0.6.0 after setting rules on the Exclude tab rebuilds the index once.**
+- **Scheduled rescans also run on a phone hotspot** or another network macOS marks as expensive; holding them for a cheaper network is planned.
+- **A Rescan Now right after another scan may miss a change made on the server in between**: macOS keeps a share's folder listings for a few minutes.
+- **The `not-everything` command doesn't list network folders' items yet.**
+- **The folders above a network folder you add show no dates** in the results.
+- **After a crash, catching up can take about a minute.** If the app stops without quitting a day after its last save, its next start first reads macOS's record of that day's changes, showing what it had until then.
+- **An ejected drive's files are hidden** from the results until it is connected again; a marker for them is planned.
+- **With VoiceOver, an empty search listing every file may not read its rows.** Type a search first.
+
+### For testers
+
+Release candidates install as **Not-Everything Preview**, with its own settings, index, hotkey (Option-Shift-Space) and command (`not-everything-preview`). From 0.7.0-RC-1 on, the Preview app updates itself from its own preview feed, to the next release candidate; it never moves to a release, and the release never moves to a release candidate.
+
+### Install
+
+Open `Not-Everything-0.7.0-macos-arm64.dmg` and drag Not-Everything to Applications, replacing the old copy. The zip, `Not-Everything-0.7.0-macos-arm64.zip`, holds the same signed app and is also what the updater downloads. `not-everything-cli-0.7.0-macos-arm64.tar.gz` holds the `not-everything` command, its manual (`cli.md`), the license and the third-party notices.
+
 ## v0.6.0: a right-click menu (November 2026)
 
 Not-Everything now has a right-click menu on its results, and ⌘C copies the files themselves, as Finder does. Signed and notarized. Apple silicon only, macOS 13 or later.
