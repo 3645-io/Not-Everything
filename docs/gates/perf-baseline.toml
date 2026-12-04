@@ -332,6 +332,7 @@ aggregate = "median"
 scale_key = "ui_entries"
 scale_min = 1000000
 tiers = "quick pr rc"
+known_gap = "Faster engine search (run 2.27): each keystroke waits for a search, about 7 ms at 2M files; 0.7.0 runs within 1 ms of 30 ms"
 m1_target = 50
 baseline = 28.51
 quick_baseline = 24.96

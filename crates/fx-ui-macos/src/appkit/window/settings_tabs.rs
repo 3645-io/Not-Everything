@@ -1466,6 +1466,7 @@ impl NetworkUi {
                     NetworkSide::Rescanning => Side::Spinner(RESCANNING.to_owned()),
                     NetworkSide::NotAnswering => Side::Caution(NOT_ANSWERING.to_owned()),
                     NetworkSide::NotConnected => Side::Quiet(NOT_CONNECTED.to_owned()),
+                    NetworkSide::NeedsAccess => Side::Quiet(NEEDS_ACCESS.to_owned()),
                 },
                 spoken: r.spoken.clone(),
             })
@@ -1488,7 +1489,7 @@ impl NetworkUi {
             cw,
             &items,
             selected,
-            NETWORK_EMPTY,
+            network_empty(input.live),
             input.step,
         );
         self.rescan_all
@@ -1498,8 +1499,13 @@ impl NetworkUi {
         let bar_top = card.put(metrics::LIST_BAR_TOP, bar);
         let selected_folder = selected.map(|n| &folders[n]);
         let can_remove = can_remove_network(selected_folder, input.live);
-        self.bar
-            .place(kit, cx, bar_top + (bar - 28.0) / 2.0, true, can_remove);
+        self.bar.place(
+            kit,
+            cx,
+            bar_top + (bar - 28.0) / 2.0,
+            network_can_add(input.live),
+            can_remove,
+        );
         self.rescan_all.place(
             kit,
             Frame::new(cx + cw - rw, bar_top + (bar - rh) / 2.0, rw, rh),

@@ -80,8 +80,9 @@ pub mod surfaces;
 mod views;
 
 pub(crate) use hop::on_main;
-#[allow(unused_imports)] // The features' hooks call it.
-pub(crate) use hop::set_status_activity;
+#[cfg(test)]
+pub(crate) use hop::status_activity_of;
+pub(crate) use hop::{StatusPart, set_status_activity};
 pub use resident::{FullIndexSwitch, OpenFullIndex, ResidentConfig};
 
 use std::ffi::CString;

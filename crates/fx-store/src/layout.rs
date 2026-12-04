@@ -45,12 +45,13 @@
 //! # Column table ([`COLUMN_RECORD_SIZE`] bytes per column)
 //!
 //! Follows the volume table. The 12 `IndexParts` columns come first in
-//! kind order, then zero or more saved orders in save order.
+//! kind order, then zero or more saved orders in save order, then zero or
+//! more saved blobs in save order.
 //!
 //! | Offset in record | Size | Field |
 //! | --- | --- | --- |
-//! | 0 | 2 | `u16` column kind ([`KIND_NAME_BYTES`] ..= [`KIND_ORDER`]) |
-//! | 2 | 1 | `u8` sort key code for [`KIND_ORDER`] records, zero otherwise |
+//! | 0 | 2 | `u16` column kind ([`KIND_NAME_BYTES`] ..= [`KIND_BLOB`]) |
+//! | 2 | 1 | `u8` key code for [`KIND_ORDER`] and [`KIND_BLOB`] records, zero otherwise |
 //! | 3 | 1 | `u8` element size in bytes (must match the kind) |
 //! | 4 | 4 | reserved, zero |
 //! | 8 | 8 | `u64` byte offset of the column in the file (multiple of 64) |
@@ -74,8 +75,11 @@
 //! | 11 | ext_offsets | `u32` | any |
 //! | 12 | live bitmap | `u64` | at least `id_bound.div_ceil(64)` |
 //! | 13 | saved order: a `u32` permutation, tagged with its key code | `u32` | live count |
+//! | 14 | saved blob: opaque bytes, tagged with its key code | `u8` | any |
 //!
-//! Kinds 1 to 12 appear exactly once; order key codes are unique. Columns
+//! Kinds 1 to 12 appear exactly once; order key codes are unique among the
+//! orders and blob key codes among the blobs (an order and a blob may share
+//! a code). Columns
 //! must lie after the header, inside the file and must not overlap. The
 //! file ends at the last column rounded up to 64 bytes.
 //!
@@ -94,6 +98,17 @@
 //! length (O(1)); `MappedIndex::verify_checksums` also checks the range,
 //! liveness and uniqueness of every element. Both report
 //! `LoadError::Malformed`.
+//!
+//! # Saved blobs
+//!
+//! A saved blob (kind 14, run 2.29) is a small byte string the engine
+//! stores with the index and reads back as it is: the folder rules the
+//! index was built with and the folders a pattern pruned. The store does
+//! not read its bytes beyond the checksum; the key code says what it holds
+//! and the engine decodes it. A file without blobs is byte for byte the
+//! file version 0.6.0 wrote, so older indexes load as before. A build
+//! older than run 2.29 does not know kind 14 and rejects a file with blobs
+//! as malformed, which rebuilds the index with a scan.
 
 /// File magic, the first 8 bytes of every file (unchanged since the
 /// version 1 prototype).
@@ -158,7 +173,7 @@ pub const CURSOR_NONE: u32 = 3;
 pub const COLUMN_RECORD_SIZE: usize = 32;
 /// Column record: offset of the `u16` kind.
 pub const COLUMN_KIND_FIELD: usize = 0;
-/// Column record: offset of the `u8` order key code.
+/// Column record: offset of the `u8` order or blob key code.
 pub const COLUMN_KEY_FIELD: usize = 2;
 /// Column record: offset of the `u8` element size.
 pub const COLUMN_ELEM_FIELD: usize = 3;
@@ -197,7 +212,9 @@ pub const KIND_EXT_OFFSETS: u16 = 11;
 pub const KIND_LIVE: u16 = 12;
 /// Column kind: a saved order.
 pub const KIND_ORDER: u16 = 13;
-/// Number of required (non-order) columns.
+/// Column kind: a saved blob (run 2.29).
+pub const KIND_BLOB: u16 = 14;
+/// Number of required columns (neither orders nor blobs).
 pub const REQUIRED_COLUMNS: usize = 12;
 
 /// Largest header length accepted on load (about 32k volumes and columns);

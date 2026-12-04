@@ -219,9 +219,10 @@ fn all_lists_every_action_the_menu_uses() {
 }
 
 /// Rescan Network Folders is in the menu only while there is a network
-/// folder, before the separator above Quit.
+/// folder and Full Disk Access is granted (without it no network folder is
+/// scanned: the owner, 4 Dec 2026), before the separator above Quit.
 #[test]
-fn rescan_network_folders_shows_only_with_a_network_folder() {
+fn rescan_network_folders_shows_only_with_a_network_folder_and_access() {
     for access in ALL_ACCESS {
         let none = build_menu(&state(access, false));
         assert!(!actions(&none).contains(&MenuAction::RescanNetworkFolders));
@@ -230,6 +231,13 @@ fn rescan_network_folders_shows_only_with_a_network_folder() {
             ..state(access, false)
         });
         let list = actions(&some);
+        if access != AccessState::Granted {
+            assert!(
+                !list.contains(&MenuAction::RescanNetworkFolders),
+                "{access:?}: no network folder is scanned without access"
+            );
+            continue;
+        }
         assert_eq!(
             list.iter()
                 .filter(|a| **a == MenuAction::RescanNetworkFolders)

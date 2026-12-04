@@ -2,8 +2,10 @@
 //! pattern matches in words (the Settings boards' `meaning()`), the line
 //! under the Add field, and the seven profiles.
 
+use fx_fs::{MAX_PATTERN_LEN, PatternError, parse_pattern};
 use fx_ui_macos::pattern_text::{
-    ALREADY_IN_LIST, can_add, draft_meaning, is_valid, meaning, remove_label,
+    ALREADY_IN_LIST, TABS_AND_LINE_BREAKS, can_add, draft_meaning, is_valid, meaning, refusal,
+    refusal_text, remove_label,
 };
 use fx_ui_macos::profiles::PROFILES;
 
@@ -81,9 +83,138 @@ fn validity() {
     for ok in ["a", "a/", "/a", "*.log", "a b", "#recycle/", "@eaDir/"] {
         assert!(is_valid(ok), "{ok}");
     }
-    for bad in ["", " ", "!a", "/", "///", "a\nb", "a\tb"] {
+    for bad in [
+        "", " ", "!a", "/", "///", "a\nb", "a\tb", "*", "**", "/*", "a//b", "..", "a/./b", "a\\",
+    ] {
         assert!(!is_valid(bad), "{bad:?}");
     }
+}
+
+/// Every pattern the tab can add is one the engine takes, and the other way
+/// round (less tabs and line breaks, which the tab refuses as well).
+#[test]
+fn the_tab_refuses_what_the_engine_refuses() {
+    let long = "x".repeat(MAX_PATTERN_LEN + 1);
+    let longest = "x".repeat(MAX_PATTERN_LEN);
+    for p in [
+        "a",
+        "a/",
+        "/a",
+        "*.log",
+        "a b",
+        "#recycle/",
+        "@eaDir/",
+        "logs/**/*.gz",
+        "a\\*",
+        "a\\/",
+        "",
+        " ",
+        "!a",
+        "/",
+        "//",
+        "///",
+        "*",
+        "**",
+        "/*",
+        "*/",
+        "**/*",
+        "a//b",
+        ".",
+        "..",
+        "a/./b",
+        "a/../b",
+        "a\\",
+        &long,
+        &longest,
+        " a ",
+    ] {
+        assert_eq!(is_valid(p), parse_pattern(p).is_ok(), "{p:?}");
+        assert_eq!(
+            refusal(p),
+            parse_pattern(p).err().map(refusal_text),
+            "{p:?}"
+        );
+    }
+    assert_eq!(refusal("a\tb"), Some(TABS_AND_LINE_BREAKS));
+    assert_eq!(refusal("a\nb"), Some(TABS_AND_LINE_BREAKS));
+}
+
+#[test]
+fn each_refusal_is_one_plain_line() {
+    let lines = [
+        (PatternError::Empty, "Type a name or a pattern."),
+        (
+            PatternError::Negation,
+            "Patterns can\u{2019}t start with \u{201c}!\u{201d}.",
+        ),
+        (
+            PatternError::MatchesEverything,
+            "This pattern would leave out every item.",
+        ),
+        (
+            PatternError::EmptyName,
+            "Patterns can\u{2019}t have two \u{201c}/\u{201d} in a row.",
+        ),
+        (
+            PatternError::DotName,
+            "\u{201c}.\u{201d} and \u{201c}..\u{201d} can\u{2019}t be names in a pattern.",
+        ),
+        (
+            PatternError::TrailingBackslash,
+            "Patterns can\u{2019}t end with a lone \u{201c}\\\u{201d}.",
+        ),
+        (PatternError::TooLong, "This pattern is too long."),
+    ];
+    for (error, line) in lines {
+        assert_eq!(refusal_text(error), line, "{error:?}");
+    }
+    assert_eq!(
+        TABS_AND_LINE_BREAKS,
+        "Patterns can\u{2019}t have tabs or line breaks."
+    );
+    for line in lines
+        .iter()
+        .map(|(_, l)| *l)
+        .chain([TABS_AND_LINE_BREAKS, ALREADY_IN_LIST])
+    {
+        assert!(line.ends_with('.'), "{line}");
+        assert!(!line.contains(['\n', '\'']), "{line}");
+        assert!(line.chars().count() <= 60, "{line}");
+    }
+}
+
+/// A refused pattern shows why where a duplicate shows "Already in the
+/// list.", and Add stays off.
+#[test]
+fn a_refused_pattern_shows_why_and_cannot_be_added() {
+    let existing = list(&["*.tmp"]);
+    let long = "x".repeat(MAX_PATTERN_LEN + 1);
+    let cases = [
+        ("!keep", PatternError::Negation),
+        ("  !keep ", PatternError::Negation),
+        ("*", PatternError::MatchesEverything),
+        ("/", PatternError::MatchesEverything),
+        ("**/*", PatternError::MatchesEverything),
+        ("a//b", PatternError::EmptyName),
+        ("a/../b", PatternError::DotName),
+        ("a\\", PatternError::TrailingBackslash),
+        (long.as_str(), PatternError::TooLong),
+    ];
+    for (draft, error) in cases {
+        assert_eq!(
+            draft_meaning(draft, &existing).as_deref(),
+            Some(refusal_text(error)),
+            "{draft}"
+        );
+        assert!(!can_add(draft, &existing), "{draft}");
+    }
+    assert_eq!(
+        draft_meaning("a\tb", &existing).as_deref(),
+        Some(TABS_AND_LINE_BREAKS)
+    );
+    assert!(!can_add("a\tb", &existing));
+    assert_eq!(refusal("build/"), None);
+    assert_eq!(refusal("*.tmp"), None);
 }
 
 #[test]

@@ -401,6 +401,7 @@
 | 2.26 | A smaller index file (45 bytes per file) | Later, not scheduled | Added 2026-11-14 (owner) |
 | 2.27 | A faster engine search (S1 on an M1) | Not started | Added 2026-11-14 (owner) |
 | 2.28 | The size example says what it matches (`size:>=10mb`) | Done (`feature/0.7-settings`, for 0.7.0) | Added 2026-11-15 (owner). The no-matches screen's example is `size:>=10mb`, "10 MB or larger" |
+| 2.29 | Include and exclude folders | Done (`feature/2.29-folder-rules`, for 0.7.0) | Added 2026-12-02 (owner). Settings' Exclude tab: folders left out, folders inside them added back, names left out by pattern (a simplified gitignore syntax) and seven built-in profiles. A change applies in place while search keeps working, and the index records its rule set, so going back to 0.6.0 after setting rules rebuilds the index once |
 | 3.1 | `fx-fs-windows` enumerator (`FSCTL_ENUM_USN_DATA`) | Not started | |
 | 3.2 | USN journal change source and resume cursor | Not started | |
 | 3.3 | Windows service, named-pipe `fx-ipc`, client signature check | Not started | |
@@ -416,8 +417,8 @@
 | 5.2 | License audit, trademark check | Not started | |
 | 5.3 | Threat model and security review of IPC and daemons | Not started | |
 | 5.4 | Community files: contributing guide, code of conduct, issue templates | Not started | |
-| 6.1 | Network share detection and scan-based indexing on macOS | Not started | |
-| 6.2 | Scheduled and on-demand background rescans, then Windows and Ubuntu shares | Not started | |
+| 6.1 | Network share detection and scan-based indexing on macOS | Done (`feature/6.1-network-folders`, for 0.7.0) | Moved into 0.7.0 (owner, 2 Dec 2026). Settings' Network tab; folders remembered by server and share; walks list folders only, at background priority, with a 30 s watchdog per folder read; an unmounted share's items are hidden until it is back. The command doesn't list network folders' items yet |
+| 6.2 | Scheduled and on-demand background rescans, then Windows and Ubuntu shares | Partly done: macOS (`feature/6.1-network-folders`, for 0.7.0) | Each network folder rescans every 1, 2, 6 or 12 hours, daily at a set time or on request; Rescan Network Folders in the menu. Scheduled rescans don't skip expensive networks yet. Windows and Ubuntu shares later |
 
 ## Follow-ups / open decisions
 

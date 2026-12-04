@@ -20,7 +20,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use fx_engine::{Engine, EngineConfig};
-use fx_fs::{ExclusionConfig, Exclusions};
+use fx_fs::{ExclusionConfig, Exclusions, FolderRules};
 use fx_fs_macos::enumerator::MacScanner;
 use fx_fs_macos::fda::{FdaProbe, consent_prompt_paths, user_home};
 use fx_fs_macos::fsevents::source::FsEventsSource;
@@ -136,12 +136,16 @@ pub fn launch(args: AppArgs, process_start: Instant) -> Result<(), AppError> {
             // replaying the limited store's snapshot and cursor.
             let scope = StoreScope::for_access(launch_output.access);
             debug_assert_eq!(launch_output.limited_mode, scope == StoreScope::Limited);
-            let engine = open_engine(&root, scan, excluded, scope, data_folder.as_deref())
+            // The folder rules the settings hold (run 2.29).
+            let rules = super::hooks_rules::rules_at_open(Some(&settings));
+            // The network folders the settings hold (runs 6.1 and 6.2).
+            super::hooks_network::settings_at_open(&settings);
+            let engine = open_engine(&root, scan, excluded, rules, scope, data_folder.as_deref())
                 .map_err(|e| AppError::Engine(root.clone(), e))?;
             let title = window_title(BuildInfo::CURRENT, Showing::Root(&root), measuring);
             let engine = Arc::new(engine);
             // Each feature's hook attaches to the engine here.
-            super::settings_hooks::start(Some(Arc::clone(&engine)));
+            super::settings_hooks::start(Some(Arc::clone(&engine)), launch_output.limited_mode);
             let engine: Arc<dyn ResultsSource> = Arc::new(EngineSource::new(engine, &root));
             // Only a resident app sees access granted later; measurement
             // runs keep the bare engine.
@@ -214,7 +218,8 @@ fn synthetic_source(args: &AppArgs) -> Option<(Arc<dyn ResultsSource>, String)> 
 fn open_full_index(root: &Path, data: Option<&Path>) -> Result<Arc<dyn ResultsSource>, String> {
     let excluded = limited_exclusions(false);
     let scan = scan_options(&excluded, root).map_err(|e| e.to_string())?;
-    let engine = open_engine(root, scan, excluded, StoreScope::Full, data)
+    let rules = super::hooks_rules::rules_at_open(None);
+    let engine = open_engine(root, scan, excluded, rules, StoreScope::Full, data)
         .map_err(|e| AppError::Engine(root.to_path_buf(), e).to_string())?;
     let engine = Arc::new(engine);
     super::settings_hooks::engine_changed(&engine);
@@ -294,16 +299,20 @@ fn scan_options(excluded: &[PathBuf], root: &Path) -> Result<ScanOptions, AppErr
 /// granted and `/Volumes` below the root, the scanner enters the external
 /// volumes, a [`VolumesSource`] watches each one and reports mounts and
 /// unmounts, and the engine keeps an unmounted volume's entries offline.
+///
+/// The engine keeps to `rules`, the Exclude tab's folder rules (run 2.29):
+/// over a store saved with other rules it applies only the difference.
 fn open_engine(
     root: &Path,
     mut scan: ScanOptions,
     excluded: Vec<PathBuf>,
+    rules: FolderRules,
     scope: StoreScope,
     data: Option<&Path>,
 ) -> std::io::Result<Engine> {
     let external = external_volumes_for(root, &excluded);
     scan.external_volumes.clone_from(&external);
-    let mut config = EngineConfig::new(root);
+    let mut config = EngineConfig::new(root).with_folder_rules(rules);
     if let Some(external) = &external {
         config = config.with_volumes_folder(&external.folder);
     }

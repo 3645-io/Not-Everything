@@ -23,8 +23,9 @@
 //!
 //! A hook publishes only its own part of what the tabs show
 //! ([`LivePublisher::rules`], [`LivePublisher::network`],
-//! [`LivePublisher::updates`]), from any thread; and may set the status
-//! bar's busy line with `window::set_status_activity`.
+//! [`LivePublisher::updates`]), from any thread; and may set its own slot
+//! of the status bar's busy line with
+//! `window::set_status_activity(StatusPart::…, text)`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -103,6 +104,10 @@ pub(crate) struct Start {
     pub engine: Option<Arc<Engine>>,
     /// Publishes the hook's part of the live state.
     pub live: LivePublisher,
+    /// The engine is the limited one (no Full Disk Access): it leaves the
+    /// protected folders and `/Volumes` out. The full-access engine comes
+    /// through `engine_changed` once access is granted.
+    pub limited: bool,
 }
 
 /// What a hook gets with each action.
@@ -114,11 +119,13 @@ pub(crate) struct Ctx<'a> {
     pub live: LivePublisher,
 }
 
-/// Starts every hook, once, at launch.
-pub(crate) fn start(engine: Option<Arc<Engine>>) {
+/// Starts every hook, once, at launch; `limited` when the engine is the
+/// limited one.
+pub(crate) fn start(engine: Option<Arc<Engine>>, limited: bool) {
     let start = Start {
         engine,
         live: LivePublisher,
+        limited,
     };
     hooks_rules::start(&start);
     hooks_network::start(&start);

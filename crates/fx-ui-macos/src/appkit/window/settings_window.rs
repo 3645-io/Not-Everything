@@ -99,6 +99,9 @@ thread_local! {
     /// The home folder a `--settings-demo` run abbreviates, in place of the
     /// real one.
     static DEMO_HOME: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    /// The Full Disk Access a `--settings-demo` run shows, in place of the
+    /// real one.
+    static DEMO_ACCESS: Cell<Option<AccessState>> = const { Cell::new(None) };
 }
 
 /// The home folder the lists abbreviate as "~".
@@ -110,6 +113,15 @@ fn home_folder() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
+}
+
+/// The Full Disk Access the window shows: `real`, or a demo's.
+fn shown_access(real: AccessState) -> AccessState {
+    #[cfg(feature = "measure")]
+    if let Some(access) = DEMO_ACCESS.with(Cell::get) {
+        return access;
+    }
+    real
 }
 
 /// Now, in Unix seconds.
@@ -1637,6 +1649,7 @@ impl WinController {
                             Some(std::path::PathBuf::from(crate::settings_demo::DEMO_HOME));
                     });
                     crate::appkit::settings_hooks::set_live_for_demo(d.live.clone());
+                    DEMO_ACCESS.with(|a| a.set(Some(d.access)));
                     {
                         let mut local = ui.0.local.borrow_mut();
                         local.out_sel = d
@@ -1796,9 +1809,10 @@ impl WinController {
             hotkey_error: r.hotkey_error,
             login: login_state(r.login),
             login_error: r.login_error.clone(),
-            access: r.access(),
+            access: shown_access(r.access()),
             theme: Theme::for_dark(dark),
-            live: crate::appkit::settings_hooks::live_snapshot(),
+            live: crate::appkit::settings_hooks::live_snapshot()
+                .with_access(shown_access(r.access())),
             now: now_secs(),
             home: home_folder(),
         })

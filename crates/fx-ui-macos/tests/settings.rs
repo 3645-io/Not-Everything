@@ -766,6 +766,7 @@ fn awkward_paths_and_patterns_round_trip_through_the_file() {
 fn bad_entries_are_skipped_and_a_bad_switch_falls_back_to_on() {
     let s = Settings::parse(
         "left_out=\nexclude_pattern=!negated\nexclude_pattern=\nexclude_pattern=ok/\n\
+         exclude_pattern=*\nexclude_pattern=a//b\nexclude_pattern=..\n\
          network_folder=broken\nautomatic_update_checks=maybe\n",
     );
     assert!(s.left_out_folders.is_empty());

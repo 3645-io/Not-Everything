@@ -9,18 +9,30 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fx_fs::{ChangeSource, PathStat, VolumeEnumerator, reconcile_path};
+use fx_fs::{
+    ChangeSource, Exclusions, FolderRules, FolderState, PathStat, PathVerdict, RulesDiff,
+    VolumeEnumerator, reconcile_path,
+};
 use fx_index::{DEFAULT_COMPACT_FRACTION, Index, IndexBuilder, IndexError, Upserted};
 use fx_model::{Change, Entry, EntryId, EntryKind, FileKey, ResumeCursor, StartOutcome, VolumeId};
 use fx_sort::{Batch, MatchSet, Order};
 
 use crate::Shared;
+use crate::commands::Command;
 use crate::config::MAX_RESTART_BACKOFF;
 use crate::health::EngineHealth;
 use crate::paths;
 use crate::priority::PriorityFolders;
 use crate::qos;
+use crate::rules::{Pruned, RulesProgress, RulesRecord};
 use crate::snapshot::EngineSnapshot;
+
+mod network;
+
+use crate::network_jobs::is_network_volume;
+pub(crate) use network::{
+    NetworkCommand, NetworkIndex, RulesBack, RulesBackQueue, chain_entry, folder_key,
+};
 
 /// How deep `check_path` may recurse into missing parents.
 const MAX_DEPTH: u32 = 64;
@@ -117,6 +129,60 @@ pub(crate) struct Writer<C, P, V> {
     /// publishing the result: what readers could wait. `None` before the
     /// first.
     pub(crate) in_place_cost: Option<f64>,
+    /// The folder rules the index is kept to (run 2.29).
+    pub(crate) rules: RulesState,
+    /// The network folders' walks being applied and which folders'
+    /// entries are shown (runs 6.1 and 6.2; see `writer::network`).
+    pub(crate) network: NetworkIndex,
+}
+
+/// The folder rules the writer keeps the index to (run 2.29; see
+/// `crate::rules`).
+pub(crate) struct RulesState {
+    /// The rules in effect.
+    pub(crate) rules: FolderRules,
+    /// `rules`, compiled.
+    pub(crate) compiled: Arc<Exclusions>,
+    /// The rules the index follows: `rules`, once a change is applied.
+    pub(crate) applied: FolderRules,
+    /// What the patterns pruned.
+    pub(crate) pruned: Pruned,
+    /// The record published with the last snapshot.
+    pub(crate) published: Arc<RulesRecord>,
+    /// `applied` or `pruned` changed since the last publish.
+    pub(crate) record_stale: bool,
+    /// The index follows other rules than `rules`: apply the difference
+    /// before reading the source.
+    pub(crate) diff_pending: bool,
+    /// Rules are applied by a full rescan that has not succeeded yet: the
+    /// live entries before it, for the `Done` report it makes.
+    pub(crate) rescan_from: Option<usize>,
+}
+
+impl RulesState {
+    /// Whether the rules leave anything out; without, the writer never
+    /// asks them.
+    fn active(&self) -> bool {
+        !self.compiled.is_empty()
+    }
+
+    /// Remembers an entry a pattern pruned.
+    fn note_pruned(&mut self, path: PathBuf, is_dir: bool) {
+        if self.pruned.insert(path, is_dir) {
+            self.record_stale = true;
+        }
+    }
+
+    /// The record to publish: the last one, or a new one when it changed.
+    fn record(&mut self) -> Arc<RulesRecord> {
+        if std::mem::take(&mut self.record_stale) {
+            self.published = Arc::new(RulesRecord {
+                rules: self.applied.clone(),
+                pruned: self.pruned.clone(),
+            });
+        }
+        Arc::clone(&self.published)
+    }
 }
 
 /// What the writer must do before it reads the change source again.
@@ -194,9 +260,16 @@ where
     pub(crate) fn run(mut self) {
         if self.full_rescan_pending {
             self.try_rescan();
+        } else if std::mem::take(&mut self.rules.diff_pending) {
+            // The store was saved with other folder rules.
+            self.apply_rules();
         }
         while !self.stopping() {
             self.adopt_saved_base();
+            if !self.shared.commands.is_empty() {
+                self.run_commands();
+                continue;
+            }
             if self.shared.paused.load(Ordering::Acquire) {
                 thread::park_timeout(PAUSE_POLL);
                 continue;
@@ -208,17 +281,22 @@ where
             let Some(changes) = self.collect() else {
                 continue;
             };
-            // The cursor covers every batch collected so far; it is published
-            // with (never before) the snapshot that applies them.
-            let cursor = self.source.cursor();
-            if self.process(changes) {
-                self.commit(Some(cursor));
-            } else {
-                // A full rescan failed and will be retried: the published
-                // index does not cover the new cursor yet.
-                let old = self.published_cursor();
-                self.commit(old);
-            }
+            self.apply_batch(changes);
+        }
+    }
+
+    /// Applies a batch of changes from the source and publishes it.
+    fn apply_batch(&mut self, changes: Vec<Change>) {
+        // The cursor covers every batch collected so far; it is published
+        // with (never before) the snapshot that applies them.
+        let cursor = self.source.cursor();
+        if self.process(changes) {
+            self.commit(Some(cursor));
+        } else {
+            // A full rescan failed and will be retried: the published
+            // index does not cover the new cursor yet.
+            let old = self.published_cursor();
+            self.commit(old);
         }
     }
 
@@ -372,6 +450,7 @@ where
             // Save a full rescan at once: it is the costliest state to
             // rebuild, and a busy volume may not go idle for a long time.
             self.shared.checkpoints.request();
+            self.rules_rescanned();
         } else {
             self.schedule_rescan_retry();
         }
@@ -389,6 +468,397 @@ where
         }
         self.recovery.failed();
         self.shared.health.set(EngineHealth::Recovering);
+    }
+
+    /// Runs every queued command (see `crate::commands`) and publishes
+    /// what each changed, with the cursor already published: the source
+    /// was not read meanwhile.
+    fn run_commands(&mut self) {
+        // Network commands come in runs (a walk's chunks): one publish for
+        // the run.
+        let mut network = false;
+        for command in self.shared.commands.take() {
+            if self.stopping() {
+                return;
+            }
+            match command {
+                Command::Network(command) => {
+                    self.run_network(command);
+                    network = true;
+                }
+                Command::ApplyRules { rules, compiled } => {
+                    self.rules.rules = rules;
+                    self.rules.compiled = compiled;
+                    self.apply_rules();
+                }
+                Command::RescanPath(path) => {
+                    if !path.starts_with(&self.root) {
+                        continue;
+                    }
+                    let mut deferred = Vec::new();
+                    self.rescan_subtree(&path, &mut deferred, 0);
+                    self.finish_deferred(deferred);
+                    self.drop_replaced_offline();
+                    self.commit_between_batches();
+                }
+            }
+        }
+        if network {
+            self.commit_between_batches();
+            if std::mem::take(&mut self.network.walk_done) {
+                // Saved at once, so a crash doesn't cost the next launch
+                // a walk of the share.
+                self.shared.checkpoints.request();
+            }
+        }
+        if !self.shared.commands.is_empty() {
+            self.serve_between_chunks();
+        }
+    }
+
+    /// Commands were queued while the writer ran the others, such as a
+    /// job's next chunk (see `crate::commands`): before they run, a due
+    /// recovery step runs, or else the changes the source already holds
+    /// are applied, without waiting for more. A long job holds up neither.
+    fn serve_between_chunks(&mut self) {
+        if self.recovery.phase != Phase::Idle {
+            if Instant::now() >= self.recovery.next_attempt {
+                self.recover_step();
+            }
+            return;
+        }
+        if self.shared.paused.load(Ordering::Acquire) {
+            return;
+        }
+        match self.source.next_batch(Instant::now()) {
+            Ok(changes) => {
+                self.recovery.errors = 0;
+                if !changes.is_empty() {
+                    self.apply_batch(changes);
+                }
+            }
+            Err(_) => {
+                self.source_error();
+            }
+        }
+    }
+
+    /// Publishes what a command changed: with the cursor already published,
+    /// or through a full rescan when a change was rejected.
+    fn commit_between_batches(&mut self) {
+        if self.full_rescan_pending {
+            self.try_rescan();
+        } else {
+            let cursor = self.published_cursor();
+            self.commit(cursor);
+        }
+    }
+
+    /// Brings the index from the folder rules it follows
+    /// (`rules.applied`) to the rules in effect (`rules.rules`), in place
+    /// (see `crate::rules`): what the new rules leave out is removed and
+    /// published at once, with no walk; then only what they bring back is
+    /// scanned. Reports [`RulesProgress`] on the way.
+    fn apply_rules(&mut self) {
+        let new = self.rules.rules.clone();
+        let progress = Arc::clone(&self.shared);
+        let report = |p: RulesProgress| progress.rules_progress.set(p);
+        if self.rules.applied.same_as(&new) {
+            if self.rules.applied != new {
+                self.rules.applied = new;
+                self.rules.record_stale = true;
+                self.commit_between_batches();
+            }
+            self.rules_done(0, 0);
+            return;
+        }
+        report(RulesProgress::Applying);
+        let old = match self.rules.applied.compile() {
+            Ok(old) => old,
+            // Rules saved by another build that this one can't read: the
+            // index is rebuilt to the new rules.
+            Err(_) => return self.apply_rules_by_rescan(),
+        };
+        if self.full_rescan_pending || self.index.live_count() == 0 {
+            // A full rescan walks with the new rules anyway.
+            return self.apply_rules_by_rescan();
+        }
+        let diff = self.rules.applied.diff(&new);
+        let compiled = Arc::clone(&self.rules.compiled);
+
+        // 1. Out at once.
+        let removed = self.leave_out(&diff, &compiled);
+        if removed > 0 {
+            report(RulesProgress::LeavingOut { items: removed });
+            self.commit_between_batches();
+        }
+
+        // 2. What comes back: folders no longer left out, folders newly
+        // added back, and what a dropped pattern pruned.
+        let mut back: Vec<(PathBuf, bool)> = Vec::new();
+        for folder in &diff.left_out_removed {
+            if compiled.folder_state(folder) != FolderState::LeftOut {
+                back.push((folder.clone(), true));
+            }
+        }
+        for folder in &diff.added_back_added {
+            if old.folder_state(folder) != FolderState::Included
+                && compiled.folder_state(folder) == FolderState::Included
+            {
+                back.push((folder.clone(), true));
+            }
+        }
+        if !diff.patterns_removed.is_empty() && self.rules.pruned.overflowed() {
+            // The list of what the patterns pruned is incomplete.
+            self.full_rescan_pending = true;
+            return self.apply_rules_by_rescan();
+        }
+        for (path, is_dir) in self.rules.pruned.items() {
+            match compiled.path_verdict(&self.root, &path, is_dir) {
+                PathVerdict::Included => {
+                    self.rules.pruned.remove(&path);
+                    back.push((path, is_dir));
+                }
+                PathVerdict::Pruned(top) if top == path => continue,
+                PathVerdict::Pruned(top) => {
+                    // A new pattern prunes a folder above it.
+                    self.rules.pruned.remove(&path);
+                    self.rules.pruned.insert(top, true);
+                }
+                PathVerdict::LeftOut => {
+                    self.rules.pruned.remove(&path);
+                }
+            }
+            self.rules.record_stale = true;
+        }
+        let back = outermost(back);
+        let before = self.index.live_count();
+        let mut deferred = Vec::new();
+        for (done, (path, is_dir)) in back.iter().enumerate() {
+            if self.stopping() {
+                // Applied again at the next launch: the store still holds
+                // the old rules.
+                return;
+            }
+            report(RulesProgress::AddingBack {
+                done,
+                total: back.len(),
+                items: self.index.live_count().saturating_sub(before),
+            });
+            self.add_back(path, *is_dir, &mut deferred);
+        }
+        self.finish_deferred(deferred);
+        let added = self.index.live_count().saturating_sub(before);
+
+        // 3. The index follows the new rules: publish and save them.
+        self.rules.applied = new;
+        self.rules.record_stale = true;
+        self.commit_between_batches();
+        self.shared.checkpoints.request();
+        // Only a walk of a share brings back what the rules no longer
+        // leave out there (runs 6.1 and 6.2).
+        self.network.rules_changed(Some(diff));
+        self.rules_done(removed, added);
+    }
+
+    /// Applies the rules in effect with a full rescan, which walks with
+    /// them and lists what their patterns prune. The rescan reports `Done`
+    /// once it succeeds (`rules_rescanned`); a failed one is retried.
+    fn apply_rules_by_rescan(&mut self) {
+        if self.rules.rescan_from.is_none() {
+            self.rules.rescan_from = Some(self.index.live_count());
+        }
+        self.full_rescan_pending = true;
+        self.try_rescan();
+    }
+
+    /// A full rescan succeeded: if it was applying rules, they are done.
+    fn rules_rescanned(&mut self) {
+        if let Some(before) = self.rules.rescan_from.take() {
+            let after = self.index.live_count();
+            // The shares are walked again with the new rules (runs 6.1
+            // and 6.2).
+            self.network.rules_changed(None);
+            self.rules_done(before.saturating_sub(after), after.saturating_sub(before));
+        }
+    }
+
+    /// Reports that the index follows the rules in effect, unless newer
+    /// rules wait in the queue: then the report stays at the `Applying`
+    /// that `Engine::set_folder_rules` made, so no `Done` comes between.
+    fn rules_done(&self, removed: usize, added: usize) {
+        let shared = &self.shared;
+        shared.rules_progress.update(|| {
+            (!shared.commands.has_rules()).then_some(RulesProgress::Done { removed, added })
+        });
+    }
+
+    /// Removes what the rules in effect (`compiled`) leave out and the
+    /// index holds, with no walk; returns how many entries went.
+    ///
+    /// Every left-out folder's indexed subtree is visited down to the
+    /// folders added back inside it (all of them, not only new ones: a
+    /// folder no longer added back is left out again), and the patterns
+    /// `diff` adds are checked against every indexed name in one pass, the
+    /// path built only when a pattern with a `/` could match the name. The
+    /// root entry always stays; offline entries stay until their volume
+    /// is back.
+    fn leave_out(&mut self, diff: &RulesDiff, compiled: &Exclusions) -> usize {
+        let Some(&root_id) = self.index.roots().first() else {
+            return 0;
+        };
+        let snap = self.index.snapshot();
+        let mut doomed: Vec<EntryId> = Vec::new();
+        for folder in &self.rules.rules.left_out {
+            let start = if self.root.starts_with(folder) {
+                root_id
+            } else {
+                match paths::resolve(&self.index, &self.root, folder, None) {
+                    Some(id) => id,
+                    None => continue,
+                }
+            };
+            let mut stack = vec![(start, id_path(&snap, &self.root, start))];
+            while let Some((id, path)) = stack.pop() {
+                let state = if id == root_id {
+                    FolderState::PathOnly
+                } else {
+                    compiled.folder_state(&path)
+                };
+                match state {
+                    FolderState::LeftOut => doomed.push(id),
+                    FolderState::PathOnly => {
+                        for child in self.index.children(id) {
+                            stack.push((child, path.join(snap.name(child))));
+                        }
+                    }
+                    FolderState::Included => {}
+                }
+            }
+        }
+        if !diff.patterns_added.is_empty() {
+            let added = FolderRules {
+                patterns: diff.patterns_added.clone(),
+                ..FolderRules::default()
+            };
+            if let Ok(added) = added.compile() {
+                let mut hits = MatchSet::with_bound(snap.id_bound());
+                let mut found = Vec::new();
+                for id in snap.live_ids() {
+                    if id == root_id || snap.key(id).volume.is_offline() {
+                        continue;
+                    }
+                    let is_dir = snap.kind(id) == EntryKind::Dir;
+                    if added.pattern_matches(snap.name(id), is_dir, &mut || {
+                        id_path(&snap, &self.root, id)
+                    }) {
+                        hits.insert(id);
+                        found.push(id);
+                    }
+                }
+                for id in found {
+                    // Only the topmost: what is below goes with it.
+                    let mut up = snap.parent(id);
+                    let mut nested = false;
+                    while !up.is_none() && up != root_id {
+                        if hits.contains(up) {
+                            nested = true;
+                            break;
+                        }
+                        let next = snap.parent(up);
+                        if next == up {
+                            break;
+                        }
+                        up = next;
+                    }
+                    if nested {
+                        continue;
+                    }
+                    let is_dir = snap.kind(id) == EntryKind::Dir;
+                    self.rules
+                        .note_pruned(id_path(&snap, &self.root, id), is_dir);
+                    doomed.push(id);
+                }
+            }
+        }
+        drop(snap);
+        doomed.sort_unstable();
+        doomed.dedup();
+        let mut removed = 0;
+        for id in doomed {
+            // Gone already with a folder above it.
+            if self.index.is_live(id) {
+                removed += self.remove_now(id);
+            }
+        }
+        removed
+    }
+
+    /// Scans what the new rules bring back at `path`: a folder already
+    /// indexed is read again; otherwise the first folder on the way down
+    /// that is not indexed is checked, which indexes it and walks it, the
+    /// rules keeping the walk to what they include (for a folder added
+    /// back, only the folders on its path). A file is checked.
+    fn add_back(&mut self, path: &Path, is_dir: bool, deferred: &mut Vec<Deferred>) {
+        let path = if path.starts_with(&self.root) {
+            path.to_path_buf()
+        } else if self.root.starts_with(path) {
+            self.root.clone()
+        } else {
+            return;
+        };
+        if paths::resolve(&self.index, &self.root, &path, None).is_some() {
+            if is_dir {
+                self.rescan_subtree(&path, deferred, 0);
+            } else {
+                self.check_path(&path, deferred, 0);
+            }
+            return;
+        }
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return;
+        };
+        let mut cur = self.root.clone();
+        for comp in rel.components() {
+            cur.push(comp);
+            if paths::resolve(&self.index, &self.root, &cur, None).is_none() {
+                self.check_path(&cur, deferred, 0);
+                return;
+            }
+        }
+    }
+
+    /// The rules' verdict on `path` when it doesn't depend on whether
+    /// `path` is a folder; `None` when it does (a folder-only pattern
+    /// matching its name). Always `Included` without rules.
+    fn verdict_any_kind(&self, path: &Path) -> Option<PathVerdict> {
+        if !self.rules.active() {
+            return Some(PathVerdict::Included);
+        }
+        match self.rules.compiled.path_verdict(&self.root, path, true) {
+            PathVerdict::Pruned(top) if top == path => None,
+            verdict => Some(verdict),
+        }
+    }
+
+    /// Keeps the entry at `path` out under `verdict` (not `Included`):
+    /// remembers the topmost entry a pattern pruned (`path` itself only
+    /// when it `exists`, a folder when `is_dir`), and removes what the
+    /// index holds at `path`, put there under other rules.
+    fn keep_out(&mut self, verdict: PathVerdict, path: &Path, is_dir: bool, exists: bool) {
+        if let PathVerdict::Pruned(top) = verdict {
+            if top != path {
+                self.rules.note_pruned(top, true);
+            } else if exists {
+                self.rules.note_pruned(top, is_dir);
+            }
+        }
+        let root = self.index.roots().first().copied();
+        if let Some(id) = paths::resolve(&self.index, &self.root, path, None) {
+            if Some(id) != root {
+                self.remove_now(id);
+            }
+        }
     }
 
     /// Applies one collected batch of changes to the index.
@@ -425,10 +895,25 @@ where
 
     /// Stats `path` and reconciles it with the index (`fx_fs::reconcile_path`).
     fn check_path(&mut self, path: &Path, deferred: &mut Vec<Deferred>, depth: u32) {
+        // The folder rules first (run 2.29): most paths they leave out are
+        // decided without a stat.
+        let early = self.verdict_any_kind(path);
+        if let Some(verdict) = early.clone().filter(|v| *v != PathVerdict::Included) {
+            self.keep_out(verdict, path, true, false);
+            return;
+        }
         let Ok(on_disk) = self.stat_at(path) else {
             // Unreadable (e.g. permission denied): leave the index as is.
             return;
         };
+        if early.is_none() {
+            let is_dir = on_disk.as_ref().is_some_and(|e| e.kind == EntryKind::Dir);
+            let verdict = self.rules.compiled.path_verdict(&self.root, path, is_dir);
+            if verdict != PathVerdict::Included {
+                self.keep_out(verdict, path, is_dir, on_disk.is_some());
+                return;
+            }
+        }
         // A replaced entry still waiting for its removal shares its name:
         // the one the disk has now is the one to compare.
         let prefer = on_disk.as_ref().map(|e| e.key);
@@ -490,6 +975,12 @@ where
     /// `path`, when it is another one, is removed at the end of the batch
     /// unless it is found at a new path by then, as `check_path` does.
     fn rescan_subtree(&mut self, path: &Path, deferred: &mut Vec<Deferred>, depth: u32) {
+        // A folder the rules leave out is not walked (run 2.29).
+        let early = self.verdict_any_kind(path);
+        if let Some(verdict) = early.clone().filter(|v| *v != PathVerdict::Included) {
+            self.keep_out(verdict, path, true, false);
+            return;
+        }
         // The folder's own entry: enumerators that list only what is below
         // it (the macOS scanner) don't emit it.
         let top_entry = match self.stat_at(path) {
@@ -509,6 +1000,13 @@ where
             }
             Err(_) => return,
         };
+        if early.is_none() {
+            let verdict = self.rules.compiled.path_verdict(&self.root, path, true);
+            if verdict != PathVerdict::Included {
+                self.keep_out(verdict, path, true, true);
+                return;
+            }
+        }
         let top = top_entry.key;
         if self.index.lookup(top).is_none() {
             // A folder new to the index: checking the path upserts it (and
@@ -539,6 +1037,7 @@ where
             index,
             batch,
             enumerator,
+            rules,
             ..
         } = self;
         // A bit per entry: a byte per entry was 3.3 MB at 3.2M entries.
@@ -551,8 +1050,18 @@ where
             }
             take_one(index, batch, &mut seen, e);
         };
-        match enumerator.enumerate(path, &mut take) {
-            Ok(_) => {}
+        let mut pruned = Vec::new();
+        match walk(enumerator, &rules.compiled, path, &mut take, &mut pruned) {
+            Ok(_) => {
+                if rules.active() {
+                    // What the patterns prune below this folder now.
+                    let mut changed = rules.pruned.clear_under(path);
+                    for (p, is_dir) in pruned {
+                        changed |= rules.pruned.insert(p, is_dir);
+                    }
+                    rules.record_stale |= changed;
+                }
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -631,12 +1140,20 @@ where
         }
         // An entry whose parent is unknown is dropped, as a rejected change
         // during a full rescan is; a repeated key keeps its first listing.
-        let listed = self.enumerator.enumerate(root, &mut |e| {
-            let _ = builder.push(e);
-        });
+        let mut pruned = Vec::new();
+        let listed = walk(
+            &self.enumerator,
+            &self.rules.compiled,
+            root,
+            &mut |e| {
+                let _ = builder.push(e);
+            },
+            &mut pruned,
+        );
         if listed.is_err() {
             return false;
         }
+        self.walked_volume(pruned);
         self.index = builder.finish();
         self.fresh_base = true;
         // The writer compacts between batches itself.
@@ -655,6 +1172,7 @@ where
             index,
             batch,
             enumerator,
+            rules,
             ..
         } = self;
         let mut seen = MatchSet::with_bound(index.id_bound());
@@ -670,10 +1188,12 @@ where
         if let Ok(Some(top)) = top {
             take(top);
         }
-        let listed = enumerator.enumerate(root, &mut take);
+        let mut pruned = Vec::new();
+        let listed = walk(enumerator, &rules.compiled, root, &mut take, &mut pruned);
         if listed.is_err() {
             return false;
         }
+        self.walked_volume(pruned);
         let unseen: Vec<FileKey> = (0..self.index.id_bound())
             .map(|i| EntryId(i as u32))
             .filter(|&id| self.index.is_live(id) && !seen.contains(id))
@@ -681,6 +1201,17 @@ where
             .collect();
         self.remove_unseen(unseen);
         true
+    }
+
+    /// A walk of the whole volume with the rules in effect succeeded: the
+    /// index follows them now, and `pruned` is what their patterns pruned.
+    fn walked_volume(&mut self, pruned: Vec<(PathBuf, bool)>) {
+        let pruned = Pruned::from_walk(pruned);
+        if self.rules.applied != self.rules.rules || self.rules.pruned != pruned {
+            self.rules.applied = self.rules.rules.clone();
+            self.rules.pruned = pruned;
+            self.rules.record_stale = true;
+        }
     }
 
     /// `PathStat::stat`, with the watched root reported as the index's root
@@ -788,7 +1319,9 @@ where
         let Some(id) = self.index.lookup(key) else {
             return;
         };
-        if key.volume.is_offline() {
+        // Network folders' entries go only with their walks (runs 6.1 and
+        // 6.2): the disk scanner never lists them.
+        if key.volume.is_offline() || is_network_volume(key.volume) {
             return;
         }
         if roots.contains(&id) {
@@ -799,13 +1332,16 @@ where
     }
 
     /// Removes live entry `id` and its descendants, recording every
-    /// removed ID.
-    fn remove_now(&mut self, id: EntryId) {
+    /// removed ID; returns how many entries went.
+    fn remove_now(&mut self, id: EntryId) -> usize {
         let key = self.index.key(id);
-        for d in self.index.subtree(id) {
+        let ids = self.index.subtree(id);
+        let removed = ids.len();
+        for d in ids {
             self.batch.remove(d);
         }
         self.index.remove(key);
+        removed
     }
 
     /// Removes the entries a rescan did not list. Volume roots among them
@@ -837,7 +1373,7 @@ where
             .into_iter()
             .filter(|&c| {
                 let volume = self.index.key(c).volume;
-                volume != home && !volume.is_offline()
+                volume != home && !volume.is_offline() && !is_network_volume(volume)
             })
             .collect()
     }
@@ -922,7 +1458,7 @@ where
             return;
         };
         let home = self.index.key(folder_id).volume;
-        let is_root = |v: VolumeId| v != home && !v.is_offline();
+        let is_root = |v: VolumeId| v != home && !v.is_offline() && !is_network_volume(v);
         let children = self.index.children(folder_id);
         if !children
             .iter()
@@ -956,8 +1492,17 @@ where
     /// generation: the newer cursor is published silently, so no window
     /// re-runs its search and no idle save is started for it.
     fn commit(&mut self, cursor: Option<ResumeCursor>) {
+        self.tidy_network_tops();
         if self.batch.is_empty() && !self.orders_stale {
-            self.publish_cursor(cursor);
+            if self.rules.record_stale || self.network.shown_stale {
+                // The index is as it was, but the folder rules it follows
+                // or what their patterns pruned changed: a new generation,
+                // so the store saves them.
+                self.generation += 1;
+                self.publish(cursor);
+            } else {
+                self.publish_cursor(cursor);
+            }
             return;
         }
         let snap = self.index.snapshot();
@@ -991,6 +1536,7 @@ where
             // Compaction keeps live entries in ID order, so remapping an
             // order keeps it sorted.
             let remap = self.index.compact();
+            self.network.remap(&remap);
             self.fresh_base = true;
             for order in &mut orders {
                 for id in &mut order.ids {
@@ -1039,6 +1585,8 @@ where
             hide_offline: current.hide_offline,
             priority: self.group.clone(),
             orders_pending: false,
+            rules: Arc::clone(&current.rules),
+            shown_network: Arc::clone(&current.shown_network),
         };
         self.shared.current.store(Arc::new(snap));
     }
@@ -1061,6 +1609,8 @@ where
             hide_offline: current.hide_offline,
             priority: current.priority.clone(),
             orders_pending: false,
+            rules: Arc::clone(&current.rules),
+            shown_network: Arc::clone(&current.shown_network),
         };
         self.shared.current.store(Arc::new(snap));
     }
@@ -1080,9 +1630,12 @@ where
             self.group_stale = false;
         }
         // A look at the volumes folder's children: offline entries are
-        // hidden from searches only when there are some.
+        // hidden from searches only when there are some; so are network
+        // folders' entries (runs 6.1 and 6.2) whose share is away.
         let hide_offline =
-            paths::has_offline(&self.index, &self.root, self.volumes_folder.as_deref());
+            paths::has_offline(&self.index, &self.root, self.volumes_folder.as_deref())
+                || self.network.may_hide();
+        self.network.shown_stale = false;
         let snap = EngineSnapshot {
             index,
             orders: Arc::clone(&self.orders),
@@ -1091,6 +1644,8 @@ where
             hide_offline,
             priority: self.group.clone(),
             orders_pending: false,
+            rules: self.rules.record(),
+            shown_network: Arc::clone(&self.network.shown),
         };
         self.shared.current.store(Arc::new(snap));
         self.shared.notify(self.generation);
@@ -1227,6 +1782,62 @@ fn take_one(index: &mut Index, batch: &mut Batch, seen: &mut MatchSet, e: Entry)
     seen.insert(id);
 }
 
+/// Walks `path` with `enumerator`, with the folder `rules` when they leave
+/// anything out (run 2.29), collecting what their patterns prune into
+/// `pruned`. Without rules this is the plain walk.
+fn walk<V: VolumeEnumerator>(
+    enumerator: &V,
+    rules: &Exclusions,
+    path: &Path,
+    sink: &mut dyn FnMut(Entry),
+    pruned: &mut Vec<(PathBuf, bool)>,
+) -> io::Result<()> {
+    if rules.is_empty() {
+        return enumerator.enumerate(path, sink);
+    }
+    enumerator.enumerate_with_rules(path, rules, sink, &mut |p, is_dir| {
+        pruned.push((p.to_path_buf(), is_dir));
+    })
+}
+
+/// The absolute path of live entry `id` in `snap`: `root`, then the names
+/// below the root entry.
+fn id_path(snap: &fx_index::Snapshot, root: &Path, id: EntryId) -> PathBuf {
+    let mut names = Vec::new();
+    let mut cur = id;
+    loop {
+        let parent = snap.parent(cur);
+        if parent.is_none() || parent == cur {
+            break;
+        }
+        names.push(snap.name(cur));
+        // The index keeps no cycles; the cap guards a corrupt one.
+        if names.len() > 4096 {
+            break;
+        }
+        cur = parent;
+    }
+    let mut path = root.to_path_buf();
+    path.extend(names.iter().rev());
+    path
+}
+
+/// `items` in path order, without those at or inside a folder listed
+/// before them.
+fn outermost(mut items: Vec<(PathBuf, bool)>) -> Vec<(PathBuf, bool)> {
+    items.sort();
+    let mut out: Vec<(PathBuf, bool)> = Vec::new();
+    for (path, is_dir) in items {
+        let covered = out
+            .iter()
+            .any(|(p, d)| *p == path || (*d && path.starts_with(p)));
+        if !covered {
+            out.push((path, is_dir));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -1247,6 +1858,8 @@ mod tests {
             hide_offline: false,
             priority: None,
             orders_pending,
+            rules: Arc::default(),
+            shown_network: Arc::default(),
         }
     }
 
@@ -1259,6 +1872,8 @@ mod tests {
             foreground: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             checkpoints: Checkpoints::new(None, None, Duration::from_secs(60), None),
+            commands: crate::commands::CommandQueue::default(),
+            rules_progress: crate::rules::ProgressState::new(false),
         })
     }
 

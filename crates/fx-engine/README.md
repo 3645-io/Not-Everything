@@ -62,6 +62,20 @@ cargo test -p fx-engine
   the entry the index had at the path (the file, about to be found at its
   new name) instead of the folder the disk has there. The tests deliver
   name swaps and kind changes in every order, in one batch and in two.
+- `tests/folder_rules.rs` covers folder rules applied in place (run
+  2.29) with the fakes and an enumerator that counts its walks: a new
+  exclusion takes entries out with no walk, an added-back folder comes
+  back with one walk along its path, dropping a pattern rescans only the
+  folders it pruned, live changes a pattern matches stay out, a full
+  rescan keeps to the rules, and a relaunch with other rules applies only
+  the difference while a store saved without rules loads as before. Its
+  progress reports say `Applying` from the call (or the launch) until
+  `Done` for the latest rules, checked with an enumerator that holds the
+  writer inside a walk. `tests/macos_folder_rules.rs` (macOS only) runs
+  the same with the real scanner, path stat and FSEvents source.
+- `tests/commands.rs` covers the writer's command queue: a job that queues
+  its next chunk from the writer thread lets the changes waiting meanwhile
+  through between its chunks.
 
 fx-fs-macos is a dev-dependency under
 `[target.'cfg(target_os = "macos")'.dev-dependencies]` only; the library
@@ -280,6 +294,29 @@ N` (default 2700000), `--selected N` (default 1000), `--runs N` (default
 20), `--query TEXT` (default empty), `--cache`. Exit codes: 0 after a
 completed run, 1 on an error or a wrong answer, 2 for bad arguments. It
 writes nothing to disk.
+
+## Folder rules benchmark
+
+```text
+cargo run --release -p fx-engine --example folder_rules_bench -- --dir DIR --projects 400 --runs 3 --cache warm
+```
+
+`examples/folder_rules_bench.rs` measures what folder rules (run 2.29)
+cost and save. It builds `--projects` software projects (sources, a
+`node_modules` of nested packages, `.git`, `target`, `build` and Python
+scripts beside their `.pyc` files; about 700 entries each) in a new folder
+inside `--dir`, then times a walk of them with no rules against one with
+the profile patterns `node_modules`, `.git`, `target`, `build/` and
+`*.pyc` (`scan_none_p50_ms`, `scan_profile_p50_ms`, with entries, folders
+read and pruned entries), and, on an engine that indexed the whole tree,
+each change of rules from `Engine::set_folder_rules` to
+`RulesProgress::Done`: adding and dropping `node_modules`, `*.pyc`, the
+whole profile, and a left-out project with its `src` added back
+(`apply_<case>_ms`, `_removed`, `_added`). The engine's batch window is
+50 ms, which the times include. Flags: `--dir DIR` (required),
+`--projects N` (default 400), `--runs N` (default 3), `--timeout SECS`,
+`--cache`. Exit codes: 0 when done, 1 on an error or a timeout, 2 for bad
+arguments. It writes only the folder it creates and removes it at the end.
 
 ## Search re-run benchmark
 

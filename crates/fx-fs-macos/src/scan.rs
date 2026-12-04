@@ -28,6 +28,16 @@
 //!   - **system**: `SF_RESTRICTED` is set (System Integrity Protection) or
 //!     the path is `/System` or lies under it (which includes
 //!     `/System/Volumes/Data`, never entered anyway).
+//!
+//!   The user's folder rules (run 2.29) are given per walk
+//!   ([`scan_with_rules`], [`scan_streaming_with_rules`]), so the engine
+//!   can swap them at any time, and checked the same way after the
+//!   options' exclusions: a folder added back inside a left-out one is
+//!   reached by reading only the folders on the path down to it
+//!   ([`ScanStats::dirs_read`]), and every entry a pattern prunes is
+//!   listed in [`ScanResult::pruned`], so removing the pattern rescans
+//!   exactly those. With neither exclusions nor rules (the usual case) no
+//!   entry is checked at all.
 //! * The walker descends only when [`descend_decision`] says
 //!   [`Descend::Descend`]: symlinks are never followed, mount points and
 //!   automount triggers below the root are listed but not entered, and
@@ -70,7 +80,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use fx_fs::{ExclusionConfig, Exclusions};
+use fx_fs::{Cause, ExclusionConfig, Exclusions, Verdict};
 
 use crate::attrbuf::{
     ATTR_BIT_MAP_COUNT, Descend, Entries, EntryKind, REQUESTED_DIR_ATTRS, REQUESTED_FILE_ATTRS,
@@ -318,6 +328,10 @@ pub struct ScanStats {
     /// Directories whose open or listing failed with `EACCES` or `EPERM`;
     /// skipped, never retried. Also counted in `errors`.
     pub skipped_permission_denied: u64,
+    /// Directories opened and listed, the root included: what a walk
+    /// read. Folder rules (run 2.29) keep it to the folders they let in
+    /// and the folders on the path down to an added-back folder.
+    pub dirs_read: u64,
     /// Whether `getiopolicy_np` read dataless materialization back as off
     /// after the scan switched it off.
     pub materialization_disabled: bool,
@@ -341,6 +355,7 @@ impl ScanStats {
         self.excluded += other.excluded;
         self.skipped_deadlk += other.skipped_deadlk;
         self.skipped_permission_denied += other.skipped_permission_denied;
+        self.dirs_read += other.dirs_read;
         self.name_bytes += other.name_bytes;
     }
 }
@@ -395,6 +410,11 @@ pub struct ScanResult {
     /// The entries, when [`ScanOptions::collect`] was set. Parents may come
     /// after their children; the order is unspecified.
     pub entries: Option<Vec<ScannedEntry>>,
+    /// The entries a pattern of the scan's folder rules left out
+    /// ([`scan_with_rules`]), each with its absolute path and whether it is
+    /// a folder, in no particular order. Nothing below a pruned folder is
+    /// listed. Empty without rules.
+    pub pruned: Vec<(PathBuf, bool)>,
 }
 
 /// Whether a directory opened by path is the one its parent's listing
@@ -480,7 +500,11 @@ struct Ctx<'a> {
     /// Firmlinks strictly below the root (such as `/Users` under `/`), as
     /// root-relative paths.
     firmlinks: HashSet<Vec<u8>>,
-    exclusions: &'a Exclusions,
+    /// The scan options' exclusions; `None` when they leave nothing out.
+    exclusions: Option<&'a Exclusions>,
+    /// The folder rules the scan was given (run 2.29); `None` when there
+    /// are none.
+    rules: Option<&'a Exclusions>,
     /// Where a streaming scan ([`scan_streaming`]) sends each directory's
     /// entries; `None` for a collecting scan.
     emit: Option<&'a budget::Sender<Vec<ScannedEntry>>>,
@@ -504,6 +528,9 @@ struct Worker<'a> {
     parent_workers: Vec<u32>,
     stats: ScanStats,
     children: Vec<WorkItem>,
+    /// Entries a pattern of the folder rules left out: absolute path, and
+    /// whether it is a folder.
+    pruned: Vec<(PathBuf, bool)>,
     /// Device of the directory currently being scanned.
     cur_dev: libc::dev_t,
 }
@@ -523,6 +550,7 @@ impl<'a> Worker<'a> {
             parent_workers: Vec::new(),
             stats: ScanStats::default(),
             children: Vec::new(),
+            pruned: Vec::new(),
             cur_dev: 0,
         }
     }
@@ -568,6 +596,7 @@ impl<'a> Worker<'a> {
     /// whether that is fatal (root) or counted (everything else).
     fn scan_dir(&mut self, item: &WorkItem) -> io::Result<()> {
         let fd = self.open_dir(item)?;
+        self.stats.dirs_read += 1;
         let (dev, ino) = fd_identity(&fd)?;
         // The directory was opened by path after its parent was listed, so
         // it may have been renamed or replaced in between. Make sure it is
@@ -651,6 +680,39 @@ impl<'a> Worker<'a> {
         }
     }
 
+    /// What the scan options' exclusions, then the folder rules, say about
+    /// `raw`, whose absolute path is in `dir_abs`. An entry a pattern of
+    /// the folder rules left out is recorded in `pruned`. Without either
+    /// (the usual case) nothing is checked.
+    fn verdict(&mut self, raw: &RawEntry<'_>, hidden: bool, system: bool) -> Verdict {
+        if self.ctx.exclusions.is_none() && self.ctx.rules.is_none() {
+            return Verdict::Include;
+        }
+        let path = Path::new(OsStr::from_bytes(&self.dir_abs));
+        let name = String::from_utf8_lossy(raw.name);
+        let is_dir = raw.kind == EntryKind::Dir;
+        let verdict = match self.ctx.exclusions {
+            Some(ex) => ex.check(path, &name, is_dir, hidden, system),
+            None => Verdict::Include,
+        };
+        let Some(rules) = self.ctx.rules else {
+            return verdict;
+        };
+        if !verdict.emits() && !verdict.descends() {
+            return verdict;
+        }
+        let (by_rules, cause) = rules.decide(path, &name, is_dir, hidden, system);
+        if by_rules.descends() {
+            // The rules let it in: the options' verdict stands (a
+            // traverse-only ancestor stays one).
+            return verdict;
+        }
+        if cause == Cause::Pattern {
+            self.pruned.push((path.to_path_buf(), is_dir));
+        }
+        by_rules
+    }
+
     /// Records one entry of the directory `dir`.
     fn record(&mut self, dir: &WorkItem, raw: &RawEntry<'_>) {
         // Exclusions first: an excluded entry is neither emitted nor
@@ -659,13 +721,7 @@ impl<'a> Worker<'a> {
         self.dir_abs.extend_from_slice(raw.name);
         let hidden = is_hidden(raw.name, raw.flags);
         let system = is_system(&self.dir_abs, raw.flags);
-        let verdict = self.ctx.exclusions.check(
-            Path::new(OsStr::from_bytes(&self.dir_abs)),
-            &String::from_utf8_lossy(raw.name),
-            raw.kind == EntryKind::Dir,
-            hidden,
-            system,
-        );
+        let verdict = self.verdict(raw, hidden, system);
         self.dir_abs.truncate(abs_len);
         if !verdict.emits() && !(verdict.descends() && raw.kind == EntryKind::Dir) {
             self.stats.excluded += 1;
@@ -915,7 +971,33 @@ impl Shared {
 /// Returns `Err` only when `root` itself cannot be opened or read (for
 /// example it does not exist, is not a directory, or is a symlink).
 pub fn scan(root: &Path, opts: &ScanOptions) -> io::Result<ScanResult> {
-    scan_inner(root, opts, None)
+    scan_inner(root, opts, None, None)
+}
+
+/// Scans like [`scan`], also leaving out what the folder rules `rules`
+/// leave out (run 2.29), checked like the options' exclusions before the
+/// walker descends, and listing in [`ScanResult::pruned`] the entries a
+/// pattern of `rules` left out. A folder added back inside a left-out one
+/// is reached by reading only the folders on the path down to it.
+pub fn scan_with_rules(
+    root: &Path,
+    opts: &ScanOptions,
+    rules: &Exclusions,
+) -> io::Result<ScanResult> {
+    scan_inner(root, opts, Some(rules), None)
+}
+
+/// [`scan_streaming`] with folder rules, as [`scan_with_rules`]: returns
+/// the counters and the pruned entries (`entries` is `None`).
+pub fn scan_streaming_with_rules(
+    root: &Path,
+    opts: &ScanOptions,
+    rules: &Exclusions,
+    out: &budget::Sender<Vec<ScannedEntry>>,
+) -> io::Result<ScanResult> {
+    let mut opts = opts.clone();
+    opts.collect = true;
+    scan_inner(root, &opts, Some(rules), Some(out))
 }
 
 /// Scans like [`scan`], but sends the entries to `out` as the walk lists
@@ -935,7 +1017,7 @@ pub fn scan_streaming(
 ) -> io::Result<ScanStats> {
     let mut opts = opts.clone();
     opts.collect = true;
-    scan_inner(root, &opts, Some(out)).map(|r| r.stats)
+    scan_inner(root, &opts, None, Some(out)).map(|r| r.stats)
 }
 
 /// The heap a batch of listed entries holds, as the streaming scan counts
@@ -952,6 +1034,7 @@ fn batch_bytes(batch: &Vec<ScannedEntry>) -> usize {
 fn scan_inner(
     root: &Path,
     opts: &ScanOptions,
+    rules: Option<&Exclusions>,
     emit: Option<&budget::Sender<Vec<ScannedEntry>>>,
 ) -> io::Result<ScanResult> {
     let start = Instant::now();
@@ -981,7 +1064,8 @@ fn scan_inner(
             .filter(|rel| !rel.as_os_str().is_empty())
             .map(|rel| rel.as_os_str().as_bytes().to_vec()),
         firmlinks: firmlinks_below(&canon),
-        exclusions: &opts.exclusions,
+        exclusions: (!opts.exclusions.is_empty()).then_some(&opts.exclusions),
+        rules: rules.filter(|r| !r.is_empty()),
         emit,
     };
     let ctx = &ctx;
@@ -1094,10 +1178,12 @@ fn firmlinks_below(canon: &Path) -> HashSet<Vec<u8>> {
 
 /// Combines the per-worker stats and entries, turning (worker, local index)
 /// parent links into global indices.
-fn merge(workers: Vec<Worker<'_>>, collect: bool, start: Instant) -> io::Result<ScanResult> {
+fn merge(mut workers: Vec<Worker<'_>>, collect: bool, start: Instant) -> io::Result<ScanResult> {
     let mut stats = ScanStats::default();
-    for w in &workers {
+    let mut pruned = Vec::new();
+    for w in &mut workers {
         stats.add(&w.stats);
+        pruned.append(&mut w.pruned);
     }
     let entries = if collect {
         let total: usize = workers.iter().map(|w| w.entries.len()).sum();
@@ -1124,5 +1210,9 @@ fn merge(workers: Vec<Worker<'_>>, collect: bool, start: Instant) -> io::Result<
         None
     };
     stats.elapsed = start.elapsed();
-    Ok(ScanResult { stats, entries })
+    Ok(ScanResult {
+        stats,
+        entries,
+        pruned,
+    })
 }
