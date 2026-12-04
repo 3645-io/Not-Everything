@@ -28,7 +28,7 @@ Speed, a small footprint and a quiet background are the product. Every change th
 1. Re-run that step alone once: `scripts/perf-check.sh --tier <tier> --step <step> --out <new dir>`. Only a second failure counts.
 2. A second miss is a real miss of a target users feel: find the cause (a stack sample, `fx-bench sample`) and fix it.
 3. If the miss buys something the owner wants, or its fix is a run of its own, stop and ask, with the measurements. Go on only with their approval, quoted in the PR and recorded in the gate file as the metric's `known_gap` (the work that fixes it). A PR that goes without the check at all needs the line `Performance: skipped, approved by the owner (<reason>)` in its description.
-4. A pass near its limit (`PASS (near limit: …)`) is worth a line in the PR: it shows a drift before it fails.
+4. A pass near its limit (`PASS (near limit: …)`) is worth a line in the PR: it shows a drift before it fails. Before looking for the cause of an F2 or S5 drift in the code, read the index size at the end of `summary.md`: both grow with the disk's file count.
 
 Never edit a target, a known gap or the baseline to make a check pass. A target or a known gap changes only with the owner's approval; the baseline, shown beside each value and judging only the quick tier, moves only at a release (from the release candidate's run, with `fx-bench perf-compare --print-values`).
 
