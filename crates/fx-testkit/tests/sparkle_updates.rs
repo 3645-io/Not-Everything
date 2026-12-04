@@ -9,9 +9,13 @@
 //!   name), and never deletes or moves anything.
 //! - `publish-update.sh` without `--publish` signs, writes the feed and
 //!   prints what it would upload (zip first, immutable; feed last,
-//!   no-cache) and runs no upload tool; with `--publish` it uploads the zip,
-//!   checks the host serves it, uploads the feed, checks that too, and
-//!   refuses to upload a zip the host already serves. A beta has no feed.
+//!   no-cache) and runs no upload tool; with `--publish` it asks the bucket,
+//!   never the public host, whether the zip is there (a CDN keeps a 404 it
+//!   served, which 0.7.0-RC-1's publish ran into), uploads the zip, checks
+//!   the host serves it, uploads the feed and checks that too. It refuses a
+//!   zip the bucket holds with other bytes, and goes on to the feed when the
+//!   bucket already holds the same bytes, so a publish that stopped after
+//!   the zip can finish. A beta has no feed.
 //! - the feeds it names are the ones `updates.rs` names, a Preview build
 //!   never the release feed.
 //! - `release-macos.sh` checks the update key before building, gives the
@@ -107,8 +111,18 @@ fn the_upload_is_one_marked_function() {
     assert!(text.contains("OWNER SETS UP"));
     let function = shell_function(&text, "upload_object").expect("upload_object");
     assert!(function.contains("aws s3api put-object"));
-    // Nothing else in the script talks to the bucket.
+    let asks = shell_function(&text, "bucket_object").expect("bucket_object");
+    assert!(asks.contains("aws s3api head-object"));
+    // Nothing else in the script talks to the bucket: both calls sit in the
+    // owner's marked section, which ends where the steps begin.
     assert_eq!(text.matches("put-object").count(), 1);
+    assert_eq!(text.matches("head-object").count(), 1);
+    let start = text.find("OWNER SETS UP").unwrap();
+    let end = start + text[start..].find("\nstep ").unwrap();
+    for call in ["put-object", "head-object"] {
+        let at = text.find(call).unwrap();
+        assert!(start < at && at < end, "{call} is outside the marked section");
+    }
     assert_eq!(
         text.matches("aws ").count(),
         text.matches("aws s3api").count() + {
@@ -286,7 +300,11 @@ while [ "$#" -gt 0 ]; do
 done
 key=${url#https://updates.3645.io/}
 echo "curl $url" >>"$FAKE_LOG"
-if [ -f "$FAKE_HOST/$key" ]; then
+# A CDN that keeps the 404 it served for a .zip, after the file arrives.
+if [ -n "${FAKE_CDN:-}" ] && [ ! -f "$FAKE_HOST/$key" ]; then
+  case $key in *.zip) mkdir -p "$(dirname "$FAKE_HOST/$key")"; : >"$FAKE_HOST/$key.cached-404" ;; esac
+fi
+if [ -f "$FAKE_HOST/$key" ] && [ ! -f "$FAKE_HOST/$key.cached-404" ]; then
   cp "$FAKE_HOST/$key" "$out"
   { echo "HTTP/2 200"; echo "cache-control: $(cat "$FAKE_HOST/$key.cc" 2>/dev/null)"; } >"$hdr"
   printf 200
@@ -300,16 +318,30 @@ fi
         rig.tool(
             "bin/aws",
             r#"
-key=; body=; cc=
+key=; body=; cc=; op=
 while [ "$#" -gt 0 ]; do
   case $1 in
   --key) key=$2; shift ;;
   --body) body=$2; shift ;;
   --cache-control) cc=$2; shift ;;
+  head-object|put-object) op=$1 ;;
   *) ;;
   esac
   shift
 done
+if [ "$op" = head-object ]; then
+  echo "aws head $key" >>"$FAKE_LOG"
+  if [ -n "${FAKE_AWS_HEAD_FAILS:-}" ]; then
+    echo "An error occurred (403) when calling the HeadObject operation: Forbidden" >&2
+    exit 254
+  fi
+  if [ ! -f "$FAKE_HOST/$key" ]; then
+    echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2
+    exit 254
+  fi
+  printf '%s\t"%s"\n' "$(stat -f %z "$FAKE_HOST/$key")" "$(/sbin/md5 -q "$FAKE_HOST/$key")"
+  exit 0
+fi
 echo "aws put $key [$cc]" >>"$FAKE_LOG"
 mkdir -p "$(dirname "$FAKE_HOST/$key")"
 cp "$body" "$FAKE_HOST/$key"
@@ -369,6 +401,17 @@ echo "appcast $out" >>"$FAKE_LOG"
     }
 
     fn run(&self, channel: &str, label: &str, publish: bool, env: bool) -> Output {
+        self.run_with(channel, label, publish, env, &[])
+    }
+
+    fn run_with(
+        &self,
+        channel: &str,
+        label: &str,
+        publish: bool,
+        env: bool,
+        extra: &[(&str, &str)],
+    ) -> Output {
         let zip = self
             .dir
             .join(format!("Not-Everything-Preview-{label}-macos-arm64.zip"));
@@ -415,6 +458,9 @@ echo "appcast $out" >>"$FAKE_LOG"
             cmd.env("NE_UPDATES_BUCKET", "bucket")
                 .env("NE_UPDATES_ENDPOINT", "https://example.test")
                 .env("NE_UPDATES_PROFILE", "test");
+        }
+        for (k, v) in extra {
+            cmd.env(k, v);
         }
         cmd.output().unwrap()
     }
@@ -527,17 +573,101 @@ fn a_release_names_the_release_feed_and_a_preview_never_does() {
     assert!(!said.contains("releases/0.7.0/"), "{said}");
 }
 
+const RC1_ZIP_KEY: &str =
+    "not-everything/preview/releases/0.7.0-RC-1/Not-Everything-Preview-0.7.0-RC-1-macos-arm64.zip";
+
 #[cfg(target_os = "macos")]
 #[test]
-fn publishing_refuses_a_zip_the_host_already_serves() {
+fn publishing_refuses_a_zip_the_bucket_holds_with_other_bytes() {
     let rig = Rig::new("immutable");
-    let key = "not-everything/preview/releases/0.7.0-RC-1/Not-Everything-Preview-0.7.0-RC-1-macos-arm64.zip";
-    fs::create_dir_all(rig.host(key).parent().unwrap()).unwrap();
-    fs::write(rig.host(key), b"old bytes").unwrap();
+    fs::create_dir_all(rig.host(RC1_ZIP_KEY).parent().unwrap()).unwrap();
+    fs::write(rig.host(RC1_ZIP_KEY), b"old bytes").unwrap();
     let out = rig.run("rc", "0.7.0-RC-1", true, true);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert!(text(&out).contains("immutable"), "{}", text(&out));
-    assert!(!rig.log().contains("aws "), "{}", rig.log());
+    assert!(!rig.log().contains("aws put"), "{}", rig.log());
+    assert_eq!(fs::read(rig.host(RC1_ZIP_KEY)).unwrap(), b"old bytes");
+}
+
+/// 0.7.0-RC-1: the check before the upload fetched the zip's public URL,
+/// the CDN kept that 404, and the check after the upload got it again, so
+/// the feed was never uploaded.
+#[cfg(target_os = "macos")]
+#[test]
+fn publishing_never_asks_the_public_host_for_the_zip_before_uploading_it() {
+    let rig = Rig::new("cdn");
+    let out = rig.run_with("rc", "0.7.0-RC-1", true, true, &[("FAKE_CDN", "1")]);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}\n{}", rig.log());
+    let log = rig.log();
+    let lines: Vec<&str> = log.lines().collect();
+    let zip_put = lines
+        .iter()
+        .position(|l| l.starts_with("aws put") && l.contains(".zip"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        !lines[..zip_put]
+            .iter()
+            .any(|l| l.starts_with("curl") && l.ends_with(".zip")),
+        "the zip's public URL was fetched before its upload:\n{log}"
+    );
+    assert!(
+        lines[..zip_put]
+            .iter()
+            .any(|l| *l == format!("aws head {RC1_ZIP_KEY}")),
+        "the bucket was not asked first:\n{log}"
+    );
+    assert!(said.contains("Published 0.7.0-RC-1"), "{said}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn publishing_finishes_when_the_bucket_already_holds_the_same_zip() {
+    let rig = Rig::new("resume");
+    fs::create_dir_all(rig.host(RC1_ZIP_KEY).parent().unwrap()).unwrap();
+    fs::write(rig.host(RC1_ZIP_KEY), b"zip bytes").unwrap();
+    fs::write(
+        rig.host(&format!("{RC1_ZIP_KEY}.cc")),
+        "public, max-age=31536000, immutable",
+    )
+    .unwrap();
+    let out = rig.run("rc", "0.7.0-RC-1", true, true);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    let log = rig.log();
+    let puts: Vec<&str> = log.lines().filter(|l| l.starts_with("aws put")).collect();
+    assert_eq!(
+        puts,
+        ["aws put not-everything/preview/appcast.xml [no-cache]"],
+        "{log}"
+    );
+    assert!(said.contains("already holds"), "{said}");
+    // The zip is still checked on the host before the feed goes up.
+    let lines: Vec<&str> = log.lines().collect();
+    let feed_put = lines.iter().position(|l| l.starts_with("aws put")).unwrap();
+    assert!(
+        lines[..feed_put]
+            .iter()
+            .any(|l| l.starts_with("curl") && l.ends_with(".zip")),
+        "{log}"
+    );
+    assert!(said.contains("Published 0.7.0-RC-1"), "{said}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn publishing_stops_when_the_bucket_cannot_be_asked() {
+    let rig = Rig::new("head-fails");
+    let out = rig.run_with(
+        "rc",
+        "0.7.0-RC-1",
+        true,
+        true,
+        &[("FAKE_AWS_HEAD_FAILS", "1")],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("cannot ask the bucket"), "{}", text(&out));
+    assert!(!rig.log().contains("aws put"), "{}", rig.log());
 }
 
 #[cfg(target_os = "macos")]
