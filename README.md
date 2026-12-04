@@ -7,10 +7,10 @@ Inspired by voidtools Everything; not affiliated with voidtools.
 > **Status:** a macOS preview, built through Phase 1 of the plan with the v0.3.0 interface.
 > The Phase 0 and Phase 1 gates are partly measured ([`docs/gates/`](docs/gates/)).
 > v0.3.0 is the first release published from this repository.
-> Releases are signed with a Developer ID, notarized and come as a DMG; the Homebrew cask
-> and automatic updates come in Phase 2. See [`CHANGELOG.md`](CHANGELOG.md) for what is in
-> it, [`docs/PLAN.md`](docs/PLAN.md) for the build plan and [`PROGRESS.md`](PROGRESS.md) for
-> run status.
+> Releases are signed with a Developer ID, notarized and come as a DMG. From 0.7.0 the app
+> updates itself after asking ([`SECURITY.md`](SECURITY.md)); the Homebrew cask comes later.
+> See [`CHANGELOG.md`](CHANGELOG.md) for what is in it, [`docs/PLAN.md`](docs/PLAN.md) for
+> the build plan and [`PROGRESS.md`](PROGRESS.md) for run status.
 
 ## Install (macOS 13 or later, Apple silicon)
 
