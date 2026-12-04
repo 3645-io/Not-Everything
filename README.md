@@ -143,7 +143,8 @@ Every dependency's licence must be in the SPDX allowlist in [`deny.toml`](deny.t
 source and licence in [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
 **Third-party notices.** [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) holds the licences
-of the open-source crates the app and the command are built with. The app shows it in its
+of the open-source crates the app and the command are built with, and of the Sparkle
+framework the app carries. The app shows it in its
 About panel, and `not-everything -licenses` prints it.
 
 **Clean room.** The project follows a written clean-room policy: no decompiling or
