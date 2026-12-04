@@ -17,21 +17,59 @@
 //! }
 //! ```
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fx_engine::Engine;
 
-use super::settings_hooks::{Ctx, Start};
-use crate::settings_pages::SettingsAction;
+use super::settings_hooks::{Ctx, LivePublisher, Start};
+use super::updates;
+use crate::settings_pages::{SettingsAction, UpdatesLive, UpdatesState};
+use crate::updates::live_of;
 
-/// Called once at launch, on the main thread. Keep `start.live` (it is
-/// `Copy` and usable from any thread) and attach to `start.engine`.
-pub(crate) fn start(_start: &Start) {}
+/// The publisher `start` was given (it is `Copy`, and usable from any
+/// thread, so the updater's callback can hold it).
+static LIVE: OnceLock<LivePublisher> = OnceLock::new();
+
+/// Called once at launch, on the main thread, before the updater exists
+/// (the updater starts with the saved switch, in `app.rs`, which then calls
+/// [`updater_started`]). Keeps the publisher.
+pub(crate) fn start(start: &Start) {
+    let _ = LIVE.set(start.live);
+}
+
+/// The updater was started, or there isn't one: publish its state and have
+/// every change of it published, on the main thread.
+pub(crate) fn updater_started() {
+    let Some(live) = LIVE.get().copied() else {
+        return;
+    };
+    live.updates(live_of(updates::state()));
+    if updates::available() {
+        updates::set_on_change(Box::new(move |state| live.updates(live_of(Some(state)))));
+    }
+}
 
 /// Called when the app switches to another engine (the full-access engine
-/// after a limited launch).
+/// after a limited launch): the updater doesn't use the engine.
 pub(crate) fn engine_changed(_engine: &Arc<Engine>) {}
 
 /// Called on the main thread for each action of this part, after its change
 /// was saved: `ctx.settings` holds the new settings.
-pub(crate) fn handle(_action: SettingsAction, _ctx: &Ctx<'_>) {}
+pub(crate) fn handle(action: SettingsAction, ctx: &Ctx<'_>) {
+    match action {
+        SettingsAction::SetAutomaticUpdateChecks(on) => updates::set_automatic_checks(on),
+        SettingsAction::CheckForUpdatesNow => {
+            if !updates::available() {
+                return;
+            }
+            // Checking at once; the updater's callbacks take over.
+            let last_checked = live_of(updates::state()).last_checked;
+            ctx.live.updates(UpdatesLive {
+                state: UpdatesState::Checking,
+                last_checked,
+            });
+            updates::check_now();
+        }
+        _ => {}
+    }
+}

@@ -55,6 +55,8 @@
 //! - [`quit`]: the steps of quitting, in order (menu-bar item and windows
 //!   first, then the index save, which usually writes nothing).
 //! - [`notices`]: the third-party notices the About panel shows.
+//! - [`updates`]: automatic updates with Sparkle 2, loaded from the bundle at
+//!   run time: the Info.plist keys per channel and the updater's state.
 //!
 //! Release candidates and betas are a separate app, Not-Everything Preview,
 //! chosen at compile time by `fx_channel::Channel::CURRENT`, so testing
@@ -174,6 +176,7 @@ pub mod surface;
 pub mod switchable;
 pub mod theme;
 pub mod ui_text;
+pub mod updates;
 pub mod window_view;
 pub mod your_files;
 

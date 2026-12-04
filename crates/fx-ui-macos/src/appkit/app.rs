@@ -162,6 +162,12 @@ pub fn launch(args: AppArgs, process_start: Instant) -> Result<(), AppError> {
         }
     };
 
+    // Resident apps only: the measurement modes show no menus or windows of
+    // the updater's. The framework is in the bundle, or there is no updater.
+    if !measuring {
+        start_updater(&args, settings.automatic_update_checks);
+    }
+
     window::run(WindowConfig {
         source,
         title,
@@ -193,6 +199,28 @@ pub fn launch(args: AppArgs, process_start: Instant) -> Result<(), AppError> {
         }),
     })
     .map_err(AppError::Window)
+}
+
+/// Starts the updater when the bundle has Sparkle (`appkit::updates`); the
+/// daily automatic check is on, as the Info.plist says, until the Settings
+/// switch turns it off. Quiet when there is none: `cargo run`, the tests
+/// and a beta have no updater.
+fn start_updater(args: &AppArgs, automatic_checks: bool) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    // Sparkle's windows need the shared application to exist.
+    let _ = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    super::updates::start(
+        mtm,
+        super::updates::UpdaterConfig {
+            // The Settings switch's saved value (default on).
+            automatic_checks,
+            feed_override: args.update_feed().map(str::to_owned),
+        },
+    );
+    // The Updates tab shows its state, or that there is no updater.
+    super::hooks_updates::updater_started();
 }
 
 /// The synthetic rows `--synthetic` asks for, with their window title, or

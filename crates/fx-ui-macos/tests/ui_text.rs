@@ -256,6 +256,6 @@ fn the_settings_footnote() {
     };
     assert_eq!(
         settings_view::footnote(rc),
-        "Not-Everything Preview 0.3.0-RC-1 (300) \u{b7} 3645"
+        "Not-Everything Preview 0.3.0-RC-1 (300.1) \u{b7} 3645"
     );
 }

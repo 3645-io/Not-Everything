@@ -1,7 +1,8 @@
 //! The app's main menu bar as plain data, so the AppKit layer only
 //! renders it.
 //!
-//! Menus, in order: the app menu (About, Settings…, Hide, Hide Others, Show
+//! Menus, in order: the app menu (About, Check for Updates… when the app has
+//! an updater, Settings…, Hide, Hide Others, Show
 //! All, Quit), File (Close Window), Edit (Undo, Redo, Cut, Copy, Paste,
 //! Select All) and Window (Minimize, Zoom, Bring All to Front). Every item
 //! sends a standard AppKit action down the responder chain, except About and
@@ -27,6 +28,9 @@ pub enum Command {
     About,
     /// Show the Settings window.
     Settings,
+    /// Check for an update now. The updater's controller is the item's
+    /// target (`appkit::updates`), so it is greyed out while a check runs.
+    CheckForUpdates,
     /// Hide the app.
     Hide,
     /// Hide every other app.
@@ -81,9 +85,10 @@ impl Shortcut {
 
 impl Command {
     /// Every command.
-    pub const ALL: FixedList<Command, 16> = FixedList([
+    pub const ALL: FixedList<Command, 17> = FixedList([
         Command::About,
         Command::Settings,
+        Command::CheckForUpdates,
         Command::Hide,
         Command::HideOthers,
         Command::ShowAll,
@@ -105,6 +110,7 @@ impl Command {
         match self {
             Command::About => "showAbout:",
             Command::Settings => "showSettings:",
+            Command::CheckForUpdates => "checkForUpdates:",
             Command::Hide => "hide:",
             Command::HideOthers => "hideOtherApplications:",
             Command::ShowAll => "unhideAllApplications:",
@@ -145,7 +151,11 @@ impl Command {
             Command::Paste => Shortcut::cmd("v"),
             Command::SelectAll => Shortcut::cmd("a"),
             Command::Minimize => Shortcut::cmd("m"),
-            Command::About | Command::ShowAll | Command::Zoom | Command::BringAllToFront => {
+            Command::About
+            | Command::CheckForUpdates
+            | Command::ShowAll
+            | Command::Zoom
+            | Command::BringAllToFront => {
                 return None;
             }
         })
@@ -201,7 +211,16 @@ fn item(title: impl Into<String>, command: Command) -> Item {
 /// when `settings` is set (the resident app; the measurement modes have no
 /// settings).
 pub fn main_menu(app_name: &str, settings: bool) -> Vec<Submenu> {
+    main_menu_with_updates(app_name, settings, false)
+}
+
+/// [`main_menu`] with Check for Updates… under About when `updates` is set
+/// (the app has an updater).
+pub fn main_menu_with_updates(app_name: &str, settings: bool, updates: bool) -> Vec<Submenu> {
     let mut app = vec![item(format!("About {app_name}"), Command::About)];
+    if updates {
+        app.push(item("Check for Updates\u{2026}", Command::CheckForUpdates));
+    }
     if settings {
         app.push(Item::Separator);
         app.push(item("Settings\u{2026}", Command::Settings));

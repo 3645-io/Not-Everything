@@ -351,6 +351,7 @@ impl WinController {
                 hotkey: r.settings.hotkey,
                 launch_at_login: r.login.is_on(),
                 access: r.onboarding.access(),
+                updates: crate::appkit::updates::available(),
                 network_folders: !r.settings.network_folders.is_empty(),
             };
             (state, r.status_item.clone())
@@ -434,6 +435,7 @@ impl WinController {
         match action {
             MenuAction::ShowSearchWindow => self.show_window(),
             MenuAction::ShowSettings => self.show_settings(),
+            MenuAction::CheckForUpdates => crate::appkit::updates::check_now(),
             MenuAction::ToggleLaunchAtLogin => self.toggle_launch_at_login(),
             MenuAction::GrantFullDiskAccess => self.onboarding_event(OnboardingEvent::GrantClicked),
             MenuAction::RescanNetworkFolders => {

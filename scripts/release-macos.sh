@@ -161,6 +161,28 @@
 # already holds release files and, with --perf, one whose build has no
 # fx-bench.
 #
+# Updates (a release or an RC; a beta has no updater): the app carries
+# Sparkle 2 (Contents/Frameworks/Sparkle.framework), fetched, checked against
+# its pinned SHA-256 and unpacked by scripts/fetch-sparkle.sh into
+# NE_SPARKLE_CACHE (default .agents/local/sparkle), then cut down to arm64
+# without its XPC services and signed from the inside out with the Developer
+# ID and the hardened runtime by make_bundle, before the app. Info.plist names
+# the channel's feed and the public key in scripts/sparkle-public-key.txt
+# (crates/fx-ui-macos/src/updates.rs says what else): the script refuses a
+# release or an RC while that file holds no key, and, before building, unless
+# the private key signs something that key verifies (scripts/publish-update.sh
+# --check-key; the key is the login keychain's, or the file NE_SPARKLE_KEY_FILE
+# names). An RC's build number is X.Y.Z's number and the RC's, 700.1 then 700.2,
+# so each RC replaces the last; the release's stays 700. After the files are
+# written, scripts/publish-update.sh signs the zip with the key, adds the
+# version to the channel's feed (the release feed for a release, the Preview
+# feed for an RC) and signs the feed. Without --publish it prints exactly what
+# it would upload and uploads nothing; with --publish it uploads, after the
+# GitHub release, the zip first (immutable) and the feed last (no-cache),
+# then checks that the host serves the new bytes. The upload is one marked
+# function in scripts/publish-update.sh, which the owner sets up (the bucket,
+# NE_UPDATES_BUCKET and NE_UPDATES_ENDPOINT and a credentials profile).
+#
 # Needs, in the login keychain: the Developer ID Application certificate,
 # named by NE_SIGN_IDENTITY as `security find-identity -v -p codesigning`
 # shows it ("Developer ID Application: <name> (<team ID>)"; the team ID is
@@ -229,6 +251,96 @@ check_identity() {
 check_notices() {
     sh "$ROOT/scripts/third-party-notices.sh" --check ||
         fail "THIRD-PARTY-NOTICES.md must match Cargo.lock before a release"
+}
+
+# The feeds Sparkle reads, as crates/fx-ui-macos/src/updates.rs names them:
+# the release app's and the Preview app's. A beta has none.
+RELEASE_FEED=https://updates.3645.io/not-everything/appcast.xml
+PREVIEW_FEED=https://updates.3645.io/not-everything/preview/appcast.xml
+
+# The build number $VERSION and $NUMBER give the bundle (CFBundleVersion):
+# X*10000 + Y*100 + Z for a release, and for an RC or a beta that number,
+# a dot and the candidate's: 700.1, 700.2. Sparkle compares the parts, so each
+# RC replaces the last.
+bundle_version() {
+    bv_major=${VERSION%%.*}
+    bv_rest=${VERSION#*.}
+    bv_build=$((bv_major * 10000 + ${bv_rest%.*} * 100 + ${bv_rest#*.}))
+    if [ "$CHANNEL" = release ]; then
+        echo "$bv_build"
+    else
+        echo "$bv_build.$NUMBER"
+    fi
+}
+
+# A release or an RC checks for updates, so before anything is built it needs
+# Sparkle (fetched and checked against its pinned checksum), the public key
+# in scripts/sparkle-public-key.txt and a signing key that matches it. Sets
+# SPARKLE_DIR and PUBLIC_KEY. $OUT must exist. A beta has no updater.
+check_updates() {
+    [ "$CHANNEL" != beta ] || return 0
+    PUBLIC_KEY=$(sed -e 's/[[:space:]]*$//' "$ROOT/scripts/sparkle-public-key.txt" 2>/dev/null |
+        grep -v -e '^#' -e '^$' | head -n 1 || true)
+    [ -n "$PUBLIC_KEY" ] ||
+        fail "scripts/sparkle-public-key.txt holds no update public key, so the app could not verify updates; the owner sets it (the file says how) before a release or a release candidate"
+    cache=${NE_SPARKLE_CACHE:-$ROOT/.agents/local/sparkle}
+    mkdir -p "$cache"
+    SPARKLE_DIR=$(sh "$ROOT/scripts/fetch-sparkle.sh" "$cache") ||
+        fail "cannot get Sparkle (scripts/fetch-sparkle.sh)"
+    sh "$ROOT/scripts/publish-update.sh" --check-key --sparkle "$SPARKLE_DIR" --out "$OUT" ||
+        fail "the update signing key is not ready (scripts/publish-update.sh --check-key)"
+}
+
+# Stops unless the signed app $APP has the updater its channel calls for: a
+# beta none; a release the release feed, an RC the Preview feed and never the
+# release feed; both with the public key, this build's version, and a
+# Sparkle that is arm64 only, has no XPC services and is signed by the owner's
+# team.
+check_updater_in_app() {
+    plist=$APP/Contents/Info.plist
+    fw=$APP/Contents/Frameworks/Sparkle.framework
+    if [ "$CHANNEL" = beta ]; then
+        [ ! -e "$APP/Contents/Frameworks" ] || fail "a beta has no updater, but $APP holds Frameworks"
+        if plutil -extract SUFeedURL raw -o - "$plist" >/dev/null 2>&1; then
+            fail "a beta has no update feed, but $plist names one"
+        fi
+        return 0
+    fi
+    if [ "$CHANNEL" = release ]; then want_feed=$RELEASE_FEED; else want_feed=$PREVIEW_FEED; fi
+    got=$(plutil -extract SUFeedURL raw -o - "$plist") || fail "$plist has no SUFeedURL"
+    [ "$got" = "$want_feed" ] || fail "$plist names the feed $got, not $want_feed"
+    [ "$CHANNEL" = release ] || [ "$got" != "$RELEASE_FEED" ] ||
+        fail "a Preview app must never name the release feed"
+    got=$(plutil -extract SUPublicEDKey raw -o - "$plist") || fail "$plist has no SUPublicEDKey"
+    [ "$got" = "$PUBLIC_KEY" ] || fail "$plist holds another public key than scripts/sparkle-public-key.txt"
+    got=$(plutil -extract CFBundleVersion raw -o - "$plist") || fail "$plist has no CFBundleVersion"
+    [ "$got" = "$(bundle_version)" ] || fail "$plist has build $got, not $(bundle_version)"
+    [ ! -e "$fw/Versions/B/XPCServices" ] || fail "$fw holds XPC services"
+    for part in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do
+        archs=$(lipo -archs "$fw/Versions/B/$part") || fail "cannot read $part of $fw"
+        [ "$archs" = arm64 ] || fail "$part of $fw is $archs, not arm64 only"
+    done
+    codesign --verify --deep --strict "$fw"
+    codesign -dv "$fw" 2>&1 | grep -q "^TeamIdentifier=$TEAM_ID\$" ||
+        fail "$fw is not signed by the team $TEAM_ID"
+    echo "The updater: feed $got, framework signed by $TEAM_ID"
+}
+
+# Signs the zip $OUT/$APP_ZIP with the update key, adds this version to the
+# channel's feed and uploads both, or with no --publish only prints what it
+# would upload (scripts/publish-update.sh). Runs last, after the GitHub
+# release, so the feed never names a version GitHub lacks. A beta has none.
+publish_updates() {
+    [ "$CHANNEL" != beta ] || return 0
+    step "Update feed"
+    mkdir "$OUT/update"
+    # The CHANGELOG entry alone: the performance table is for GitHub.
+    changelog_entry >"$WORK/update-notes.md"
+    set -- --channel "$CHANNEL" --label "$LABEL" --bundle-version "$(bundle_version)" \
+        --zip "$OUT/$APP_ZIP" --notes "$WORK/update-notes.md" --out "$OUT/update" \
+        --sparkle "$SPARKLE_DIR" --appcast-tool "$TARGET/release/fx-appcast"
+    [ "$PUBLISH" -eq 0 ] || set -- --publish "$@"
+    sh "$ROOT/scripts/publish-update.sh" "$@"
 }
 
 # Rust keeps source paths in a binary for its panic messages, the
@@ -890,6 +1002,9 @@ if [ "$RESUME" -eq 1 ]; then
     check_notices
     check_notary_profile
     check_requirement
+    check_updates
+    [ "$CHANNEL" = beta ] || [ -x "$TARGET/release/fx-appcast" ] ||
+        fail "$TARGET/release/fx-appcast is missing, so the update feed can't be made; start a new release"
     step "Resume $TITLE in $OUT at $STAGE (submission $ID)"
 else
     need_perf "$MODE"
@@ -968,6 +1083,11 @@ else
     [ "$CHANNEL" != release ] || echo "Release candidate: $RC_TAG"
     echo "Tag:     $TAG"
     echo "Disk image: $APP_DMG (volume \"$VOLUME\")"
+    case $CHANNEL in
+    release) echo "Updates: feed $RELEASE_FEED, build $BUILD" ;;
+    rc) echo "Updates: feed $PREVIEW_FEED, build $BUILD.$NUMBER" ;;
+    beta) echo "Updates: none (a beta has no updater)" ;;
+    esac
     [ -z "$PERF_DIR" ] || echo "Performance: $PERF_DIR, compared with $PREV$JUDGED"
 
     [ ! -e "$DIR" ] || fail "$DIR already exists; pick a new folder"
@@ -985,6 +1105,8 @@ else
     OUT=$(cd "$DIR" && pwd)
     WORK=$OUT/work
     mkdir "$WORK" "$WORK/cli" "$OUT/check"
+    # Before anything is built: Sparkle, the public key and the signing key.
+    check_updates
     # What --resume needs to finish this build.
     {
         echo "channel=$CHANNEL"
@@ -1027,8 +1149,13 @@ else
     check_no_home "$TARGET/release/fx-ui-macos" "$TARGET/release/not-everything"
 
     step "Sign the app and the command with $IDENTITY"
+    # A release and an RC carry Sparkle, cut down and signed inside out with
+    # the app's identity, and the public key their updates are checked with.
+    set --
+    [ "$CHANNEL" = beta ] ||
+        set -- --sparkle-framework "$SPARKLE_DIR" --sparkle-public-key "$PUBLIC_KEY"
     "$TARGET/release/examples/make_bundle" "$WORK" "$TARGET/release/fx-ui-macos" \
-        --app --sign-identity "$IDENTITY"
+        --app --sign-identity "$IDENTITY" "$@"
     APP=$WORK/$APP_NAME.app
     CLI=$WORK/cli/$CLI_NAME
     [ -d "$APP" ] || fail "the build did not write $APP"
@@ -1037,6 +1164,7 @@ else
         --sign "$IDENTITY" "$CLI"
     codesign --verify --strict "$CLI"
     check_requirement
+    check_updater_in_app
 
     NOTARY=$WORK/for-notary
     NOTARY_DMG=$WORK/for-notary-dmg
@@ -1216,3 +1344,6 @@ release)
     ;;
 beta) ;;
 esac
+
+# Last: the update feed names a version only after GitHub has it.
+publish_updates
