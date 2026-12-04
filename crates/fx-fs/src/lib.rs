@@ -18,6 +18,10 @@
 //! [`VolumeEnumerator::enumerate_with_rules`] walks with them and reports
 //! what a pattern pruned.
 //!
+//! The network folders (runs 6.1 and 6.2) are walked by [`network::walk`]
+//! under a watchdog, through a platform [`network::DirReader`], never by
+//! the writer.
+//!
 //! Finally it holds the shared reconcile logic the engine applies to change
 //! batches: [`PathStat`] resolves one path on disk (lstat semantics),
 //! [`reconcile_path`] turns that result plus the indexed entry into a
@@ -34,6 +38,7 @@
 #![warn(missing_docs)]
 
 mod exclude;
+pub mod network;
 pub mod pattern;
 mod reconcile;
 mod rules;

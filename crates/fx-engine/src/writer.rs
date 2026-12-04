@@ -27,6 +27,13 @@ use crate::qos;
 use crate::rules::{Pruned, RulesProgress, RulesRecord};
 use crate::snapshot::EngineSnapshot;
 
+mod network;
+
+use crate::network_jobs::is_network_volume;
+pub(crate) use network::{
+    NetworkCommand, NetworkIndex, RulesBack, RulesBackQueue, chain_entry, folder_key,
+};
+
 /// How deep `check_path` may recurse into missing parents.
 const MAX_DEPTH: u32 = 64;
 
@@ -124,6 +131,9 @@ pub(crate) struct Writer<C, P, V> {
     pub(crate) in_place_cost: Option<f64>,
     /// The folder rules the index is kept to (run 2.29).
     pub(crate) rules: RulesState,
+    /// The network folders' walks being applied and which folders'
+    /// entries are shown (runs 6.1 and 6.2; see `writer::network`).
+    pub(crate) network: NetworkIndex,
 }
 
 /// The folder rules the writer keeps the index to (run 2.29; see
@@ -464,11 +474,18 @@ where
     /// what each changed, with the cursor already published: the source
     /// was not read meanwhile.
     fn run_commands(&mut self) {
+        // Network commands come in runs (a walk's chunks): one publish for
+        // the run.
+        let mut network = false;
         for command in self.shared.commands.take() {
             if self.stopping() {
                 return;
             }
             match command {
+                Command::Network(command) => {
+                    self.run_network(command);
+                    network = true;
+                }
                 Command::ApplyRules { rules, compiled } => {
                     self.rules.rules = rules;
                     self.rules.compiled = compiled;
@@ -484,6 +501,14 @@ where
                     self.drop_replaced_offline();
                     self.commit_between_batches();
                 }
+            }
+        }
+        if network {
+            self.commit_between_batches();
+            if std::mem::take(&mut self.network.walk_done) {
+                // Saved at once, so a crash doesn't cost the next launch
+                // a walk of the share.
+                self.shared.checkpoints.request();
             }
         }
         if !self.shared.commands.is_empty() {
@@ -630,6 +655,9 @@ where
         self.rules.record_stale = true;
         self.commit_between_batches();
         self.shared.checkpoints.request();
+        // Only a walk of a share brings back what the rules no longer
+        // leave out there (runs 6.1 and 6.2).
+        self.network.rules_changed(Some(diff));
         self.rules_done(removed, added);
     }
 
@@ -648,6 +676,9 @@ where
     fn rules_rescanned(&mut self) {
         if let Some(before) = self.rules.rescan_from.take() {
             let after = self.index.live_count();
+            // The shares are walked again with the new rules (runs 6.1
+            // and 6.2).
+            self.network.rules_changed(None);
             self.rules_done(before.saturating_sub(after), after.saturating_sub(before));
         }
     }
@@ -1288,7 +1319,9 @@ where
         let Some(id) = self.index.lookup(key) else {
             return;
         };
-        if key.volume.is_offline() {
+        // Network folders' entries go only with their walks (runs 6.1 and
+        // 6.2): the disk scanner never lists them.
+        if key.volume.is_offline() || is_network_volume(key.volume) {
             return;
         }
         if roots.contains(&id) {
@@ -1340,7 +1373,7 @@ where
             .into_iter()
             .filter(|&c| {
                 let volume = self.index.key(c).volume;
-                volume != home && !volume.is_offline()
+                volume != home && !volume.is_offline() && !is_network_volume(volume)
             })
             .collect()
     }
@@ -1425,7 +1458,7 @@ where
             return;
         };
         let home = self.index.key(folder_id).volume;
-        let is_root = |v: VolumeId| v != home && !v.is_offline();
+        let is_root = |v: VolumeId| v != home && !v.is_offline() && !is_network_volume(v);
         let children = self.index.children(folder_id);
         if !children
             .iter()
@@ -1459,8 +1492,9 @@ where
     /// generation: the newer cursor is published silently, so no window
     /// re-runs its search and no idle save is started for it.
     fn commit(&mut self, cursor: Option<ResumeCursor>) {
+        self.tidy_network_tops();
         if self.batch.is_empty() && !self.orders_stale {
-            if self.rules.record_stale {
+            if self.rules.record_stale || self.network.shown_stale {
                 // The index is as it was, but the folder rules it follows
                 // or what their patterns pruned changed: a new generation,
                 // so the store saves them.
@@ -1502,6 +1536,7 @@ where
             // Compaction keeps live entries in ID order, so remapping an
             // order keeps it sorted.
             let remap = self.index.compact();
+            self.network.remap(&remap);
             self.fresh_base = true;
             for order in &mut orders {
                 for id in &mut order.ids {
@@ -1551,6 +1586,7 @@ where
             priority: self.group.clone(),
             orders_pending: false,
             rules: Arc::clone(&current.rules),
+            shown_network: Arc::clone(&current.shown_network),
         };
         self.shared.current.store(Arc::new(snap));
     }
@@ -1574,6 +1610,7 @@ where
             priority: current.priority.clone(),
             orders_pending: false,
             rules: Arc::clone(&current.rules),
+            shown_network: Arc::clone(&current.shown_network),
         };
         self.shared.current.store(Arc::new(snap));
     }
@@ -1593,9 +1630,12 @@ where
             self.group_stale = false;
         }
         // A look at the volumes folder's children: offline entries are
-        // hidden from searches only when there are some.
+        // hidden from searches only when there are some; so are network
+        // folders' entries (runs 6.1 and 6.2) whose share is away.
         let hide_offline =
-            paths::has_offline(&self.index, &self.root, self.volumes_folder.as_deref());
+            paths::has_offline(&self.index, &self.root, self.volumes_folder.as_deref())
+                || self.network.may_hide();
+        self.network.shown_stale = false;
         let snap = EngineSnapshot {
             index,
             orders: Arc::clone(&self.orders),
@@ -1605,6 +1645,7 @@ where
             priority: self.group.clone(),
             orders_pending: false,
             rules: self.rules.record(),
+            shown_network: Arc::clone(&self.network.shown),
         };
         self.shared.current.store(Arc::new(snap));
         self.shared.notify(self.generation);
@@ -1818,6 +1859,7 @@ mod tests {
             priority: None,
             orders_pending,
             rules: Arc::default(),
+            shown_network: Arc::default(),
         }
     }
 

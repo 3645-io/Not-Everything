@@ -6,7 +6,8 @@
 //! separator, Show Search Window (showing the summon hotkey), Settings…, a
 //! separator, Launch at Login (checked when enabled), Grant Full
 //! Disk Access… (only while access is not granted), Rescan Network Folders
-//! (only while there is a network folder), a separator, Quit.
+//! (only while there is a network folder and access is granted: without it
+//! no network folder is scanned), a separator, Quit.
 //!
 //! The MVP is read-only: there is deliberately no delete, rename, move or
 //! trash action in [`MenuAction`].
@@ -131,7 +132,7 @@ pub fn build_menu(state: &MenuState) -> Vec<MenuItem> {
             MenuAction::GrantFullDiskAccess,
         )));
     }
-    if state.network_folders {
+    if state.network_folders && state.access == AccessState::Granted {
         items.push(MenuItem::Action(MenuEntry::new(
             MenuAction::RescanNetworkFolders,
         )));

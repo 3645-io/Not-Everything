@@ -417,8 +417,8 @@
 | 5.2 | License audit, trademark check | Not started | |
 | 5.3 | Threat model and security review of IPC and daemons | Not started | |
 | 5.4 | Community files: contributing guide, code of conduct, issue templates | Not started | |
-| 6.1 | Network share detection and scan-based indexing on macOS | Not started | |
-| 6.2 | Scheduled and on-demand background rescans, then Windows and Ubuntu shares | Not started | |
+| 6.1 | Network share detection and scan-based indexing on macOS | Done (`feature/6.1-network-folders`, for 0.7.0) | Moved into 0.7.0 (owner, 2 Dec 2026). Settings' Network tab; folders remembered by server and share; walks list folders only, at background priority, with a 30 s watchdog per folder read; an unmounted share's items are hidden until it is back. The command doesn't list network folders' items yet |
+| 6.2 | Scheduled and on-demand background rescans, then Windows and Ubuntu shares | Partly done: macOS (`feature/6.1-network-folders`, for 0.7.0) | Each network folder rescans every 1, 2, 6 or 12 hours, daily at a set time or on request; Rescan Network Folders in the menu. Scheduled rescans don't skip expensive networks yet. Windows and Ubuntu shares later |
 
 ## Follow-ups / open decisions
 

@@ -25,6 +25,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use fx_fs::AccessState;
+
 use crate::folder_rules::{display_path, folder_name, inside_text};
 use crate::formats::{LocalOffset, group_thousands};
 use crate::network_folder::{NetworkFolder, NetworkKey, Schedule, display_server};
@@ -277,6 +279,10 @@ pub const NETWORK_CAPTION: &str = "Folders on a server or NAS this Mac is connec
 /// The list when it is empty.
 pub const NETWORK_EMPTY: &str =
     "No network folders. Connect to a server in Finder, then press + to choose a folder on it.";
+/// The list when it is empty and Full Disk Access is off. Not drawn on the
+/// boards: derived for the owner's review, as the access row's off state.
+pub const NETWORK_EMPTY_NO_ACCESS: &str =
+    "No network folders. They need Full Disk Access: turn it on in General.";
 /// The list's accessibility label.
 pub const NETWORK_LIST_LABEL: &str = "Network folders";
 /// The + button.
@@ -308,6 +314,15 @@ pub const NOT_CONNECTED: &str = "Not connected";
 pub const NOT_ANSWERING: &str = "Not answering";
 /// The side text of a folder that is rescanning.
 pub const RESCANNING: &str = "Rescanning\u{2026}";
+/// The tag of a folder while Full Disk Access is off (derived, as
+/// [`NETWORK_EMPTY_NO_ACCESS`]).
+pub const NEEDS_ACCESS: &str = "Needs access";
+/// The selected folder's status row while Full Disk Access is off
+/// (derived, as [`NETWORK_EMPTY_NO_ACCESS`]).
+pub const NEEDS_ACCESS_LABEL: &str = "Needs Full Disk Access";
+/// Its caption.
+pub const NEEDS_ACCESS_CAPTION: &str =
+    "Network folders are scanned and searched only with Full Disk Access. Turn it on in General.";
 
 /// Where a network folder stands, as the app reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,6 +343,10 @@ pub enum NetworkState {
     },
     /// Not mounted.
     NotConnected,
+    /// Full Disk Access is off: the app leaves `/Volumes` out of its index,
+    /// so it scans no network folder (the window's state, not a report:
+    /// [`SettingsLive::needs_access`]).
+    NeedsAccess,
 }
 
 /// What the app reports about one network folder.
@@ -374,19 +393,42 @@ pub struct SettingsLive {
     pub network: HashMap<NetworkKey, NetworkLive>,
     /// The Updates tab's state.
     pub updates: UpdatesLive,
+    /// Full Disk Access is off, so network folders can't be added and
+    /// every folder [needs access](NetworkState::NeedsAccess). The window
+    /// sets it from the access state; the hooks never do.
+    pub needs_access: bool,
 }
 
 impl SettingsLive {
-    /// What the app reports for `folder`; not connected without a report.
+    /// What the app reports for `folder`; not connected without a report,
+    /// and needing access whatever the report while access is off.
     pub fn of(&self, folder: &NetworkFolder) -> NetworkLive {
-        self.network
+        let live = self
+            .network
             .get(&folder.key())
             .copied()
             .unwrap_or(NetworkLive {
                 state: NetworkState::NotConnected,
                 items: 0,
                 last_scan: None,
-            })
+            });
+        if self.needs_access {
+            NetworkLive {
+                state: NetworkState::NeedsAccess,
+                ..live
+            }
+        } else {
+            live
+        }
+    }
+
+    /// This state as the window shows it: every network folder needs
+    /// access while Full Disk Access isn't granted (denied, or not known
+    /// yet).
+    #[must_use]
+    pub fn with_access(mut self, access: AccessState) -> Self {
+        self.needs_access = access != AccessState::Granted;
+        self
     }
 }
 
@@ -414,6 +456,8 @@ pub enum NetworkSide {
     NotAnswering,
     /// The quiet tag "Not connected".
     NotConnected,
+    /// The quiet tag "Needs access".
+    NeedsAccess,
 }
 
 impl NetworkSide {
@@ -424,6 +468,7 @@ impl NetworkSide {
             NetworkSide::Rescanning => RESCANNING,
             NetworkSide::NotAnswering => NOT_ANSWERING,
             NetworkSide::NotConnected => NOT_CONNECTED,
+            NetworkSide::NeedsAccess => NEEDS_ACCESS,
         }
     }
 }
@@ -449,6 +494,7 @@ pub fn network_rows(folders: &[NetworkFolder], live: &SettingsLive) -> Vec<Netwo
                 NetworkState::Rescanning { .. } => NetworkSide::Rescanning,
                 NetworkState::NotAnswering { .. } => NetworkSide::NotAnswering,
                 NetworkState::NotConnected => NetworkSide::NotConnected,
+                NetworkState::NeedsAccess => NetworkSide::NeedsAccess,
             };
             let path = f.row_path();
             let spoken = format!("{}, {path}, {}", f.name, side.text());
@@ -634,6 +680,12 @@ pub fn network_status(
             progress: None,
             can_rescan: true,
         },
+        NetworkState::NeedsAccess => NetworkStatus {
+            label: NEEDS_ACCESS_LABEL.to_owned(),
+            caption: NEEDS_ACCESS_CAPTION.to_owned(),
+            progress: None,
+            can_rescan: false,
+        },
         NetworkState::Connected => NetworkStatus {
             label: "Last scan".to_owned(),
             caption: match last {
@@ -643,6 +695,21 @@ pub fn network_status(
             progress: None,
             can_rescan: true,
         },
+    }
+}
+
+/// Whether the network list's + works: not while Full Disk Access is off,
+/// as a folder added then could never be searched.
+pub fn network_can_add(live: &SettingsLive) -> bool {
+    !live.needs_access
+}
+
+/// What the network list says while it is empty.
+pub fn network_empty(live: &SettingsLive) -> &'static str {
+    if live.needs_access {
+        NETWORK_EMPTY_NO_ACCESS
+    } else {
+        NETWORK_EMPTY
     }
 }
 

@@ -45,6 +45,10 @@ pub(crate) enum Command {
     /// Read one folder again, as a `RescanSubtree` change would
     /// (`Engine::rescan_path`).
     RescanPath(PathBuf),
+    /// A network folder's walk or visibility (runs 6.1 and 6.2): each one
+    /// runs, in order; a walk's chunks are published together when several
+    /// wait.
+    Network(crate::writer::NetworkCommand),
 }
 
 /// The queue between the engine handle and the writer thread.
@@ -121,6 +125,7 @@ mod tests {
             .map(|c| match c {
                 Command::ApplyRules { rules, .. } => format!("rules {}", rules.patterns[0]),
                 Command::RescanPath(p) => format!("rescan {}", p.display()),
+                Command::Network(_) => "network".to_string(),
             })
             .collect();
         assert_eq!(shape, ["rescan /x", "rules b", "rescan /y"]);

@@ -48,8 +48,9 @@ pub(crate) fn resolve(
 
 /// Whether the index holds an offline volume: an entry directly in the
 /// volumes folder `folder` keyed on an offline volume ID (run 2.4; the
-/// writer takes volumes offline only there). Looks at that folder's
-/// children only. `false` without a volumes folder.
+/// writer takes volumes offline only there), or a network folder's entry
+/// there (runs 6.1 and 6.2), which is hidden while its share is away.
+/// Looks at that folder's children only. `false` without a volumes folder.
 pub(crate) fn has_offline(index: &Index, root: &Path, folder: Option<&Path>) -> bool {
     let Some(folder) = folder else {
         return false;
@@ -57,8 +58,8 @@ pub(crate) fn has_offline(index: &Index, root: &Path, folder: Option<&Path>) -> 
     let Some(folder_id) = resolve(index, root, folder, None) else {
         return false;
     };
-    index
-        .children(folder_id)
-        .into_iter()
-        .any(|c| index.key(c).volume.is_offline())
+    index.children(folder_id).into_iter().any(|c| {
+        let volume = index.key(c).volume;
+        volume.is_offline() || crate::network_jobs::is_network_volume(volume)
+    })
 }

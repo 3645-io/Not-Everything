@@ -426,6 +426,7 @@ mod tests {
         start(&Start {
             engine: Some(Arc::clone(&engine)),
             live: LivePublisher,
+            limited: false,
         });
         walks.lock().unwrap().clear();
 

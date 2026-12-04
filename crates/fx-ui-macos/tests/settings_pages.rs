@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use fx_fs::AccessState;
 use fx_ui_macos::formats::FixedOffset;
 use fx_ui_macos::network_folder::{NetworkFolder, Schedule, TimeOfDay};
 use fx_ui_macos::settings_pages::*;
@@ -416,6 +417,67 @@ fn the_network_buttons_follow_the_folders_states() {
     );
     assert!(!can_remove_network(Some(&m), &scanning));
     assert!(!can_rescan_all(&[m, b], &scanning));
+}
+
+/// Without Full Disk Access the app leaves `/Volumes` out of its index, so a
+/// network folder would be walked but never searched: the tab says so
+/// instead (the owner, 4 Dec 2026; a state the boards don't draw).
+#[test]
+fn without_full_disk_access_the_network_tab_says_it_needs_access() {
+    let (m, b) = (media(), backups());
+    let l = live(&m, NetworkState::Connected, 182_340, Some(at(0, 4, 0)));
+    assert!(network_can_add(&l), "with access, + works");
+    assert_eq!(network_empty(&l), NETWORK_EMPTY);
+
+    assert!(
+        !SettingsLive::default()
+            .with_access(AccessState::Granted)
+            .needs_access
+    );
+    assert!(
+        SettingsLive::default()
+            .with_access(AccessState::Denied)
+            .needs_access
+    );
+    assert!(
+        SettingsLive::default()
+            .with_access(AccessState::Unknown)
+            .needs_access,
+        "not known yet counts as off, as on the General tab"
+    );
+    let l = l.with_access(AccessState::Denied);
+    assert!(!network_can_add(&l), "without access, + is off");
+    assert_eq!(
+        network_empty(&l),
+        "No network folders. They need Full Disk Access: turn it on in General."
+    );
+    assert_eq!(l.of(&m).state, NetworkState::NeedsAccess, "over its report");
+    assert_eq!(l.of(&b).state, NetworkState::NeedsAccess, "and unreported");
+
+    let rows = network_rows(&[m.clone(), b.clone()], &l);
+    assert_eq!(rows[0].side, NetworkSide::NeedsAccess);
+    assert_eq!(NetworkSide::NeedsAccess.text(), "Needs access");
+    assert_eq!(
+        rows[1].spoken,
+        "Backups, nas.local \u{b7} /Volumes/Backups, Needs access"
+    );
+
+    let s = network_status(&m, &l.of(&m), NOW, &UTC);
+    assert_eq!(s.label, "Needs Full Disk Access");
+    assert_eq!(
+        s.caption,
+        "Network folders are scanned and searched only with Full Disk Access. Turn it on in General."
+    );
+    assert_eq!(s.progress, None);
+    assert!(!s.can_rescan, "Rescan Now is off");
+    assert!(
+        !can_rescan_all(&[m.clone(), b.clone()], &l),
+        "so is Rescan All"
+    );
+    assert!(
+        can_remove_network(Some(&m), &l),
+        "a folder can still be removed"
+    );
 }
 
 #[test]
