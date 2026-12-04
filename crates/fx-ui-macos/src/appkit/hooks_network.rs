@@ -14,7 +14,9 @@
 //!   saved beside the store) and makes its folders follow the settings
 //!   ([`sync`]): a folder the settings no longer list is removed, a
 //!   schedule that changed is set, and a folder the engine lacks is added
-//!   once its share is mounted ([`mounted_path`]).
+//!   once its share is mounted ([`mounted_path`]). A limited launch (no
+//!   Full Disk Access) starts none: that engine leaves `/Volumes` out, and
+//!   the Network tab says the folders need access.
 //! - The tab's types map to the engine's in one place: [`engine_schedule`],
 //!   [`same_folder`] (the tab names a folder by the mount table's server
 //!   and share as written there; the engine by the share's identity, the
@@ -85,9 +87,16 @@ pub(crate) fn settings_at_open(settings: &Settings) {
 }
 
 /// Called once at launch, on the main thread. Keep `start.live` (it is
-/// `Copy` and usable from any thread) and attach to `start.engine`.
+/// `Copy` and usable from any thread) and attach to `start.engine`, unless
+/// it is the limited engine: that one leaves `/Volumes` out, so a network
+/// folder's entries would have nowhere to go, and the Network tab says the
+/// folders need Full Disk Access instead (the owner, 4 Dec 2026). The
+/// full-access engine comes through [`engine_changed`].
 pub(crate) fn start(start: &Start) {
     state(|s| s.live = start.live);
+    if start.limited {
+        return;
+    }
     if let Some(engine) = &start.engine {
         attach(
             engine,
@@ -607,6 +616,48 @@ mod tests {
                 100,
             )
             .map_or(0, |page| page.total)
+    }
+
+    /// In limited mode (no Full Disk Access) the app leaves `/Volumes` out
+    /// of its index, so the hook starts no network folders: nothing is
+    /// walked that search could never show (the owner, 4 Dec 2026). The
+    /// full-access engine the app switches to once access is granted gets
+    /// them ([`engine_changed`]).
+    #[test]
+    fn a_limited_launch_starts_no_network_folders() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "fx-ui-network-limited-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(dir.join("a")).unwrap();
+        let root = fs::canonicalize(&dir).unwrap();
+        let mut stream = StreamConfig::new(root.clone());
+        stream.path_filter = Some(root.clone());
+        let engine = Arc::new(
+            Engine::open(
+                EngineConfig::new(&root),
+                FsEventsSource::new(stream),
+                MacPathStat::new(),
+                MacScanner::new(ScanOptions::default()),
+            )
+            .expect("engine"),
+        );
+        start(&Start {
+            engine: Some(Arc::clone(&engine)),
+            live: LivePublisher,
+            limited: true,
+        });
+        // Not started: the engine takes a first start now.
+        let setup = NetworkSetup::new(
+            Arc::new(BulkReader),
+            Arc::new(OneShare(root.join("a"))) as Arc<dyn ShareMounts>,
+        );
+        assert!(matches!(engine.start_network_folders(setup), Ok(())));
+        drop(engine);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The hook end to end with the real reader over a local folder that a

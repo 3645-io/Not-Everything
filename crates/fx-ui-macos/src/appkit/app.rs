@@ -145,7 +145,7 @@ pub fn launch(args: AppArgs, process_start: Instant) -> Result<(), AppError> {
             let title = window_title(BuildInfo::CURRENT, Showing::Root(&root), measuring);
             let engine = Arc::new(engine);
             // Each feature's hook attaches to the engine here.
-            super::settings_hooks::start(Some(Arc::clone(&engine)));
+            super::settings_hooks::start(Some(Arc::clone(&engine)), launch_output.limited_mode);
             let engine: Arc<dyn ResultsSource> = Arc::new(EngineSource::new(engine, &root));
             // Only a resident app sees access granted later; measurement
             // runs keep the bare engine.

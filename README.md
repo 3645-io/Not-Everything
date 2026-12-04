@@ -86,8 +86,9 @@ Dragging a result out of the window offers copy and link only, never move or del
 dropping it on the Trash or a Finder folder cannot remove the file. Indexing never triggers
 cloud downloads: dataless files are not materialized and cloud-only folders are not
 recursed into. Network folders are indexed only when you add them on the Network tab in
-Settings: the app lists the folders of a share the Mac has mounted, on a schedule, and never
-opens or downloads a file there, mounts a share or asks for a password.
+Settings, which needs Full Disk Access: the app lists the folders of a share the Mac has
+mounted, on a schedule, and never opens or downloads a file there, mounts a share or asks for
+a password.
 
 ## Layout
 

@@ -26,11 +26,11 @@ protects, such as Desktop, Documents, Downloads and Mail. The app therefore crea
 folder and the files in it readable only by your user account.
 
 Network folders are the one exception to local disks, and they are opt-in: the app indexes a
-folder on a share only after you add it on the Network tab in Settings, and only while macOS
-has the share mounted. It lists the share's folders when you add one and at each rescan you
-schedule or ask for, through the connection macOS made when it mounted the share; it opens no
-connection of its own for them. It never opens, reads or downloads a file there, never
-mounts a share and never asks for or keeps a password.
+folder on a share only after you add it on the Network tab in Settings, only with Full Disk
+Access, and only while macOS has the share mounted. It lists the share's folders when you add
+one and at each rescan you schedule or ask for, through the connection macOS made when it
+mounted the share; it opens no connection of its own for them. It never opens, reads or
+downloads a file there, never mounts a share and never asks for or keeps a password.
 
 Releases and release candidates are signed with a Developer ID and notarized by Apple;
 `SHA256SUMS.txt` on each lists the files' checksums.
