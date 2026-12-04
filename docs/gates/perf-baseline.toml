@@ -351,6 +351,7 @@ aggregate = "median"
 scale_key = "sort_entries"
 scale_min = 1000000
 tiers = "quick pr rc"
+known_gap = "Slow re-sorts in full runs (0.7.0 follow-up): 2 of 40 took about 21 ms in both full runs of 0.7.0; 9.6 ms re-run alone, median 8.4 ms"
 m1_target = 50
 baseline = 8.61
 quick_baseline = 8.47

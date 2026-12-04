@@ -81,7 +81,7 @@ The compaction saves add to the daily save, with an upper bound. The daily save 
 | S3 | Regex search p95 at 2M; the next keystroke cancels it | `regex_ms` | ≤100 ms | ≤250 ms | – | Q P R |
 | S4 | Full-path search p95 at 2M | `fullpath_ms` | ≤100 ms | ≤250 ms | – | Q P R |
 | S5 | Keystroke to repaint p95 | `keystroke_p95_ms` | ≤30 ms | ≤50 ms | Faster engine search (run 2.27) | Q P R |
-| S6 | Re-sort to repaint p95 | `sort_p95_ms` | ≤20 ms | ≤50 ms | – | Q P R |
+| S6 | Re-sort to repaint p95 | `sort_p95_ms` | ≤20 ms | ≤50 ms | Slow re-sorts in full runs (0.7.0 follow-up) | Q P R |
 | S7 | Scroll frame time p95 | `scroll_p95_ms` | ≤5 ms | ≤8.3 ms (one 120 Hz frame) | – | Q P R |
 
 S2, the engine search at 5M entries, is gone; the 10M stress set, a later PR, replaces it.
