@@ -30,6 +30,7 @@ At the pr and rc tiers a metric with a target is judged on it alone: it fails on
 - **Near the limit.** A pass at 80% of its target or more reads `PASS (near limit: N% of target)`, so a slow drift shows before it fails.
 - **Per file.** `per_key` and `per_scale` divide a metric by another key: memory and the first scan per million files of the index, or the first scan's memory peak as a multiple of the hidden memory.
 - **One re-run.** Small numbers vary between identical runs, so a failing step is re-run alone once, and only a second failure counts.
+- **Index size.** The window probes (F2, S5, S7) run over the index of the whole disk, whose size moves with the Mac's caches and tools, and F2 and S5 grow with it: about 0.23 s of F2 per million files on the M4 Pro. On 4 Dec 2026 the index had grown 20% since 0.6.0's run, to 2.49M files, and F2 read about 570 ms against 0.6.0's 467 with no change in the code: 0.6.0 itself read 567 ms on that disk. So at the pr and rc tiers `summary.md` ends with the run's index size beside the baseline run's (the median `ui_entries` in `docs/gates/releases/<build>.txt`, for the build F2's `baseline_build` names), and says when they are more than 5% apart.
 
 The quick tier runs at a small scale where the targets don't apply, so it compares with `quick_baseline` within an allowance, as a developer's aid. A metric without a target would be compared with its baseline the same way; every gated metric has a target.
 

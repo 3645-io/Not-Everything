@@ -26,6 +26,9 @@
 //!   (`.agents/rules/performance.md`) lists;
 //! - the soak (C3) runs only when asked for with `--step soak` at the rc
 //!   tier, in the scratch folder, and is in no default list of steps;
+//! - at the pr and rc tiers `summary.md` ends with the index size the
+//!   window probes ran over beside the baseline run's, and says when they
+//!   are more than 5% apart;
 //! - `check-perf-report.sh` passes a pull request that changes no shipped
 //!   code, or whose description has a passing summary of a run with no
 //!   skipped step or the owner's approval to skip, fails one without, and
@@ -790,6 +793,154 @@ mod screen {
                 "{why}"
             );
             assert_eq!(fakes.run_txt_value("screen at the end"), "unknown", "{why}");
+        }
+    }
+}
+
+/// The window probes (F2, S5, S7) run over the index of the whole disk,
+/// whose size moves with the Mac's caches and tools. On 4 Dec 2026 it had
+/// grown 20% since the baseline's run, and F2 with it (467 to about 570
+/// ms), with no change in the code: 0.6.0 itself read 567 ms on that disk.
+/// So at the pr and rc tiers `summary.md` ends with the run's index size
+/// beside the baseline's (the median `ui_entries` of the baseline build's
+/// `docs/gates/releases/<build>.txt`, the build F2's `baseline_build`
+/// names), and says when they are more than 5% apart.
+#[cfg(target_os = "macos")]
+mod index_size {
+    use super::*;
+    use crate::fakes::Fakes;
+    use common::shell::SYSTEM_PATH;
+
+    const FLAG: &str = "More than 5% apart";
+
+    /// The median of the baseline build's `ui_entries`, as the script
+    /// reads it (the lower middle one of an even count).
+    fn baseline_entries() -> (String, u64) {
+        let toml = read(&repo_root().join("docs/gates/perf-baseline.toml"));
+        let f2 = toml
+            .split("\n[")
+            .find(|t| t.starts_with("F2]"))
+            .expect("perf-baseline.toml has an [F2] table");
+        let build = f2
+            .lines()
+            .find_map(|l| l.strip_prefix("baseline_build = "))
+            .expect("[F2] names its baseline_build")
+            .trim_matches('"')
+            .to_owned();
+        let release = read(
+            &repo_root()
+                .join("docs/gates/releases")
+                .join(format!("{build}.txt")),
+        );
+        let mut counts: Vec<u64> = release
+            .lines()
+            .filter_map(|l| l.strip_prefix("ui_entries="))
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert!(!counts.is_empty(), "{build}.txt has ui_entries lines");
+        counts.sort_unstable();
+        (build, counts[(counts.len() - 1) / 2])
+    }
+
+    /// Runs the given steps with fake tools: the app's gate probe reports
+    /// `entries` files (when given), and `fx-bench perf-compare` writes a
+    /// one-line summary. Returns `summary.md`.
+    fn summary_of(tier: &str, steps: &[&str], entries: Option<u64>) -> String {
+        let fakes = Fakes::new("perf-check-index-size");
+        fakes.cargo(0, "");
+        fakes.ioreg("false");
+        if let Some(n) = entries {
+            // The report is the last argument (`--gate-probe <file>`).
+            fakes.tool(
+                "target/release/fx-ui-macos",
+                &format!(
+                    "for a; do out=$a; done\nprintf 'launch_ms=500\\nui_entries={n}\\n' >\"$out\""
+                ),
+            );
+        }
+        fakes.tool("target/release/examples/matcher_bench", "exit 0");
+        fakes.tool(
+            "target/release/fx-bench",
+            "while [ $# -gt 1 ]; do\n  if [ \"$1\" = --out ]; then echo '| F2 | fake |' >\"$2\"; fi\n  shift\ndone\nexit 0",
+        );
+        let mut args = vec!["--tier", tier];
+        for s in steps {
+            args.extend(["--step", s]);
+        }
+        let res = fakes.run(SYSTEM_PATH, &args);
+        assert_eq!(res.status.code(), Some(0), "{}", describe(&res));
+        read(&fakes.out().join("summary.md"))
+    }
+
+    /// The line `summary.md` ends with, if it is the index-size note.
+    fn note(summary: &str) -> Option<&str> {
+        summary
+            .lines()
+            .rev()
+            .find(|l| !l.is_empty())
+            .filter(|l| l.starts_with("Index size: "))
+    }
+
+    fn millions(n: u64) -> String {
+        format!("{:.2}M", n as f64 / 1e6)
+    }
+
+    #[test]
+    fn flags_an_index_more_than_5_percent_apart_from_the_baselines() {
+        let (build, base) = baseline_entries();
+        for (tier, entries, word) in [
+            ("pr", base + base / 5, "more"),
+            ("rc", base - base / 10, "fewer"),
+        ] {
+            let summary = summary_of(tier, &["gate-probe"], Some(entries));
+            let note = note(&summary).unwrap_or_else(|| panic!("no index-size note:\n{summary}"));
+            let pct = if word == "more" { "20.0" } else { "10.0" };
+            for needle in [
+                format!("ran over {} files", millions(entries)),
+                format!(
+                    "{pct}% {word} than the baseline's run ({build}, {} files)",
+                    millions(base)
+                ),
+                FLAG.to_owned(),
+            ] {
+                assert!(
+                    note.contains(&needle),
+                    "{tier}: {needle:?} missing in {note:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gives_the_sizes_without_the_flag_within_5_percent() {
+        let (build, base) = baseline_entries();
+        let entries = base + base / 100;
+        let summary = summary_of("pr", &["gate-probe"], Some(entries));
+        let note = note(&summary).unwrap_or_else(|| panic!("no index-size note:\n{summary}"));
+        assert!(
+            note.contains(&format!(
+                "1.0% more than the baseline's run ({build}, {} files)",
+                millions(base)
+            )),
+            "{note:?}"
+        );
+        assert!(!note.contains(FLAG), "within 5% is not flagged: {note:?}");
+    }
+
+    /// No note without the window probes, and none at the quick tier,
+    /// whose probes run over a copy of `crates/`, not the disk.
+    #[test]
+    fn says_nothing_without_the_window_probes_on_the_disk() {
+        let (_, base) = baseline_entries();
+        for (tier, steps, entries) in [
+            ("pr", &["matcher"][..], None),
+            ("quick", &["gate-probe"][..], Some(base * 2)),
+        ] {
+            let summary = summary_of(tier, steps, entries);
+            assert!(
+                !summary.contains("Index size"),
+                "{tier} {steps:?}: no note expected:\n{summary}"
+            );
         }
     }
 }

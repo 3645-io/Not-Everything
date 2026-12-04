@@ -784,6 +784,42 @@ b7_breakdown() {
     done
 }
 
+median_of() {
+    # median_of KEY FILE: the median of the KEY=... values, the lower
+    # middle one of an even count; nothing without any.
+    value_of "$1" "$2" | sort -n | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)] }'
+}
+
+index_size_note() {
+    # The window probes (F2, S5, S7) run over the index of the whole disk,
+    # whose size moves with the Mac's caches and tools: on 4 Dec 2026 it
+    # had grown 20% since the baseline's run, and F2 with it, with no
+    # change in the code. This puts the run's size beside the baseline's:
+    # the median ui_entries of docs/gates/releases/<build>.txt, the build
+    # F2's baseline_build names. The quick tier's probes run over a copy of
+    # crates/, so it has no note.
+    [ "$TIER" != quick ] || return 0
+    now=$(median_of ui_entries "$METRICS")
+    [ -n "$now" ] || return 0
+    build=$(awk -F'"' '/^\[F2\]$/ { s = 1; next } /^\[/ { s = 0 } s && /^baseline_build *=/ { print $2; exit }' "$BASELINE")
+    base=""
+    [ -z "$build" ] || base=$(median_of ui_entries "$ROOT/docs/gates/releases/$build.txt")
+    echo
+    awk -v now="$now" -v base="$base" -v build="$build" 'BEGIN {
+        printf "Index size: the window probes (F2, S5, S7) ran over %.2fM files", now / 1e6
+        if (base == "" || base <= 0) {
+            print "; the baseline run'"'"'s size is unknown."
+            exit
+        }
+        pct = (now - base) * 100 / base
+        word = pct < 0 ? "fewer" : "more"
+        if (pct < 0) pct = -pct
+        printf ", %.1f%% %s than the baseline'"'"'s run (%s, %.2fM files).", pct, word, build, base / 1e6
+        if (pct > 5) printf " More than 5%% apart: F2 and S5 grow with the index, so part of their change from the baseline is the disk'"'"'s, not the code'"'"'s."
+        printf "\n"
+    }'
+}
+
 step_dmg() {
     # O1.
     emit dmg_bytes "$(stat -f %z "$DMG")"
@@ -837,6 +873,10 @@ status=0
 "$BIN/fx-bench" perf-compare "$@" "$METRICS" || status=$?
 if wants background && [ -f "$OUT/summary.md" ]; then
     b7_breakdown >>"$OUT/summary.md"
+fi
+if [ -f "$OUT/summary.md" ]; then
+    # A note only: it never changes the run's exit code.
+    index_size_note >>"$OUT/summary.md" || true
 fi
 note "perf-compare exit code: $status (summary in $OUT/summary.md)"
 exit "$status"
