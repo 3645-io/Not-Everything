@@ -27,10 +27,12 @@
 //! re-sorted page arrives, from the click to the page applied
 //! (`applied_ms`: the controller, the search worker's re-sort and the page)
 //! and from there to the repaint (`repaint_ms`: the wait for the display
-//! pass and the draw):
+//! pass and the draw), and the result cells built from scratch between the
+//! click and the sample (`cells_built`: 0 when the table reuses its cell
+//! views, as it should):
 //!
 //! ```text
-//! sample 1 round=1 sort=name:ascending at_s=0.512 total_ms=8.41 applied_ms=7.90 repaint_ms=0.51
+//! sample 1 round=1 sort=name:ascending at_s=0.512 total_ms=8.41 applied_ms=7.90 repaint_ms=0.51 cells_built=0
 //! ```
 //!
 //! A click never painted is `timed_out=yes`, without `repaint_ms`, and
@@ -101,6 +103,8 @@ pub struct SortRun {
     untimed: usize,
     /// The sort the last click gave, from [`SortRun::clicked`].
     sorted: Option<SortState>,
+    /// [`Observed::cells_built`] when the last click was sent.
+    cells_at_click: u64,
     phase: Phase,
 }
 
@@ -114,6 +118,7 @@ impl SortRun {
             clicks: sort_clicks(warm_up + rounds),
             untimed: sort_clicks(warm_up).len(),
             sorted: None,
+            cells_at_click: 0,
             phase: Phase::Listing,
         }
     }
@@ -172,6 +177,7 @@ impl SortRun {
                     // A click the window could not send never reports its
                     // sort, and must not be listed with the one before.
                     self.sorted = None;
+                    self.cells_at_click = seen.cells_built;
                     return SortAction::Click(column);
                 }
                 Phase::Clicking {
@@ -188,7 +194,8 @@ impl SortRun {
                     };
                     if index >= self.untimed {
                         let applied = seen.last_applied.filter(|&a| a >= at);
-                        let detail = self.detail(index, at, latency, applied, drawn);
+                        let cells = seen.cells_built.saturating_sub(self.cells_at_click);
+                        let detail = self.detail(index, at, latency, applied, drawn, cells);
                         self.probe.record_with(latency, detail);
                     }
                     self.phase = Phase::Clicking {
@@ -202,7 +209,8 @@ impl SortRun {
     }
 
     /// The `sample` line's fields for click `index`, clicked at `at`, timed
-    /// at `latency`, its page applied at `applied` and drawn at `drawn`.
+    /// at `latency`, its page applied at `applied` and drawn at `drawn`,
+    /// with `cells` result cells built since the click.
     fn detail(
         &self,
         index: usize,
@@ -210,6 +218,7 @@ impl SortRun {
         latency: Duration,
         applied: Option<Instant>,
         drawn: Option<Instant>,
+        cells: u64,
     ) -> String {
         let per_round = sort_clicks(1).len();
         let round = (index - self.untimed) / per_round + 1;
@@ -238,6 +247,7 @@ impl SortRun {
             }
             _ => out.push_str(" timed_out=yes"),
         }
+        let _ = write!(out, " cells_built={cells}");
         out
     }
 }

@@ -10,6 +10,10 @@
 //! standard ones. Cells are [`ResultCell`]s holding a label (and in the
 //! Name column a shared template glyph); their colours don't change with
 //! the selection, so AppKit's emphasized background style is kept out.
+//! The table keeps its row and cell views when a new page changes the row
+//! count little (see `WinController`'s `show_page`), so such a page builds
+//! none: each cell comes back from the table's reuse queue with the new
+//! text.
 //!
 //! The column titles sit in a [`HeaderStrip`] that follows the rows when
 //! they scroll sideways. Between the titles, a [`ColumnDivider`] after
@@ -28,6 +32,8 @@
 //! tokens are hidden: the cells and the click targets say what they show.
 
 use std::cell::{Cell, OnceCell};
+#[cfg(feature = "measure")]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
@@ -226,6 +232,16 @@ impl ResultRowView {
 
 // ------------------------------------------------------------------ cells
 
+/// Result cells built so far rather than reused, for the re-sort probe.
+#[cfg(feature = "measure")]
+static CELLS_BUILT: AtomicU64 = AtomicU64::new(0);
+
+/// How many result cells have been built rather than reused.
+#[cfg(feature = "measure")]
+pub(crate) fn cells_built() -> u64 {
+    CELLS_BUILT.load(Ordering::Relaxed)
+}
+
 /// Instance variables of [`ResultCell`].
 #[derive(Default)]
 pub(crate) struct CellIvars {
@@ -259,6 +275,8 @@ impl ResultCell {
     /// in the row's 20-point line, after an 18-point glyph in the Name
     /// column.
     fn new(mtm: MainThreadMarker, column: Column, height: f64) -> Retained<ResultCell> {
+        #[cfg(feature = "measure")]
+        CELLS_BUILT.fetch_add(1, Ordering::Relaxed);
         let this = ResultCell::alloc(mtm).set_ivars(CellIvars::default());
         let frame = NSRect::new(
             objc2_foundation::NSPoint::new(0.0, 0.0),

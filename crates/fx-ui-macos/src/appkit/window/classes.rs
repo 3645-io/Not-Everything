@@ -115,7 +115,7 @@ use crate::quit::{QuitStep, quit_steps};
 use crate::source::{ResultPage, ResultsSource};
 use crate::status_view::{Copied, StatusInput, status_view};
 use crate::theme::{Theme, Token, TypeStyle, metrics, styles};
-use crate::window_view::{body, folder_highlights, with_example};
+use crate::window_view::{body, folder_highlights, keeps_row_views, rows_to_refresh, with_example};
 
 type Source = Arc<dyn ResultsSource>;
 
@@ -512,6 +512,11 @@ fn debug_menu_items(menu: &NSMenu, indent: &str) -> String {
     out.join("\n")
 }
 
+/// The rows `range` (as the table gives them) as a Rust range.
+fn row_range(range: NSRange) -> Range<usize> {
+    range.location..range.location.saturating_add(range.length)
+}
+
 /// The range holding just `row`.
 fn one_row(row: usize) -> Range<usize> {
     row..row + 1
@@ -688,6 +693,8 @@ pub(crate) struct WinIvars {
     search_time: Cell<Option<Duration>>,
     /// Counts the pages shown, so cached highlights belong to one.
     page_serial: Cell<u64>,
+    /// The row count the table was last given (`show_page`).
+    table_rows: Cell<usize>,
     /// Match highlighting.
     highlighting: RefCell<Highlighting>,
     /// The row under the pointer.
@@ -1242,6 +1249,7 @@ impl WinController {
             home: fx_fs_macos::fda::user_home().and_then(|h| h.into_os_string().into_string().ok()),
             search_time: Cell::new(None),
             page_serial: Cell::new(0),
+            table_rows: Cell::new(0),
             highlighting: RefCell::new(Highlighting::default()),
             hover_row: Cell::new(None),
             focus: Cell::new(Focus::SearchField),
@@ -1968,10 +1976,10 @@ impl WinController {
         let Some(ui) = self.ui() else { return };
         let iv = self.ivars();
         iv.page_serial.set(iv.page_serial.get() + 1);
-        // reloadData and the selection calls below may post selection
-        // changes; they are the controller's, not the user's.
+        // Showing the page and the selection calls below may post
+        // selection changes; they are the controller's, not the user's.
         iv.restoring_selection.set(true);
-        ui.table.reloadData();
+        self.show_page(ui);
         let rows = iv.results.borrow().row_count();
         let mut announce = false;
         if iv.reset_on_apply.replace(false) {
@@ -2003,6 +2011,38 @@ impl WinController {
         if announce {
             self.schedule_announcement();
         }
+    }
+
+    /// Puts the page just applied in the table. When the row count changes
+    /// little ([`keeps_row_views`]: a re-sort, a refresh, most keystrokes)
+    /// the table keeps its row and cell views: it takes the new row count,
+    /// then the rows it holds views for ([`rows_to_refresh`]) take their new
+    /// contents from [`Self::cell_view`], which gets each cell back from the
+    /// table's reuse queue. `reloadData` removes every row and cell view and
+    /// empties that queue, so the next display pass builds them all again:
+    /// about 60 cells and half of a re-sort's main-thread time, which pushed
+    /// a page's draw past its frame (S6). It stays for a large change in
+    /// the row count, which it handles in the same time for any count.
+    fn show_page(&self, ui: &WinUi) {
+        let table = &ui.table;
+        let rows = self.ivars().results.borrow().row_count();
+        let old_rows = self.ivars().table_rows.replace(rows);
+        if !keeps_row_views(old_rows, rows) {
+            table.reloadData();
+            return;
+        }
+        table.noteNumberOfRowsChanged();
+        let prepared = row_range(table.rowsInRect(table.preparedContentRect()));
+        let visible = row_range(table.rowsInRect(table.visibleRect()));
+        let refresh = rows_to_refresh(prepared, visible, rows);
+        if refresh.is_empty() {
+            return;
+        }
+        let rows =
+            NSIndexSet::indexSetWithIndexesInRange(NSRange::new(refresh.start, refresh.len()));
+        let columns = usize::try_from(table.numberOfColumns()).unwrap_or(0);
+        let columns = NSIndexSet::indexSetWithIndexesInRange(NSRange::new(0, columns));
+        table.reloadDataForRowIndexes_columnIndexes(&rows, &columns);
     }
 
     /// Shows the rows, "No matches" or the invalid regular expression.
@@ -3180,12 +3220,12 @@ impl WinController {
             iv.first_results.set(Some(now));
         }
         iv.last_applied.set(Some(now));
-        if iv.gate.borrow().is_some() {
-            // The gate probe times each page to its repaint: make sure even
-            // a page with no rows is drawn.
-            let view: &NSView = &ui.table;
-            view.setNeedsDisplay(true);
-        }
+        // The probes time each page to the table's next draw. A page keeps
+        // the row and cell views, which draw themselves (`show_page`): make
+        // sure the table draws too, as when each page reloaded it whole,
+        // and even for a page with no rows.
+        let view: &NSView = &ui.table;
+        view.setNeedsDisplay(true);
     }
 
     #[cfg(feature = "measure")]
@@ -3278,6 +3318,7 @@ impl WinController {
             last_applied: iv.last_applied.get(),
             last_draw: self.ui().and_then(|ui| ui.table.ivars().last_draw.get()),
             rows: iv.results.borrow().row_count(),
+            cells_built: super::card::cells_built(),
         }
     }
 
