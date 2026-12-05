@@ -163,6 +163,7 @@ fn listed(t0: Instant, rows: usize) -> Observed {
         last_applied: Some(at(t0, 100)),
         last_draw: Some(at(t0, 110)),
         rows,
+        cells_built: 0,
     }
 }
 

@@ -11,7 +11,7 @@ use fx_ui_macos::surface::Surface;
 use fx_ui_macos::theme::Token;
 use fx_ui_macos::window_view::{
     Body, body, button_surface, folder_highlights, glyph_tint, header_text, is_numeric,
-    row_surface, sort_glyph, with_example,
+    row_surface, rows_to_refresh, sort_glyph, with_example,
 };
 
 /// The card shows rows, "No matches for …" with a query and no rows, the
@@ -121,4 +121,31 @@ fn folder_highlights_follow_the_tilde() {
         vec![2..6]
     );
     assert!(folder_highlights("/Users/user/Docs", home, &[]).is_empty());
+}
+
+/// A new page refreshes the rows the table holds views for (its prepared
+/// rows, which take in the visible ones) that the page still has: rows past
+/// its end lose their views, and rows it adds get new views when shown.
+#[test]
+fn a_new_page_refreshes_the_rows_with_views_that_it_still_has() {
+    // Same rows (a re-sort): every prepared row.
+    assert_eq!(rows_to_refresh(100..160, 110..150, 2_000_000), 100..160);
+    // Fewer rows: the prepared rows the page still has.
+    assert_eq!(rows_to_refresh(100..160, 110..150, 120), 100..120);
+    // More rows than before: the rows with views, the new ones come later.
+    assert_eq!(rows_to_refresh(0..12, 0..10, 2_000_000), 0..12);
+    // The page ends before the prepared rows, or has none: nothing.
+    assert!(rows_to_refresh(100..160, 110..150, 50).is_empty());
+    assert!(rows_to_refresh(0..60, 0..40, 0).is_empty());
+    assert!(rows_to_refresh(0..0, 0..0, 100).is_empty());
+}
+
+/// The visible rows are refreshed even outside the prepared ones (a table
+/// not yet laid out reports none prepared), and an empty range adds none.
+#[test]
+fn the_visible_rows_are_refreshed_even_outside_the_prepared_ones() {
+    assert_eq!(rows_to_refresh(0..0, 0..20, 100), 0..20);
+    assert_eq!(rows_to_refresh(10..30, 25..40, 100), 10..40);
+    assert_eq!(rows_to_refresh(50..50, 10..20, 100), 10..20);
+    assert_eq!(rows_to_refresh(10..20, 70..70, 100), 10..20);
 }

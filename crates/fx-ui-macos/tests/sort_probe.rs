@@ -20,7 +20,7 @@
 //! sort_p50_ms=<y>
 //! sort_samples=<k>
 //! sort_entries=<n>
-//! sample 1 round=1 sort=name:ascending at_s=<s> total_ms=<x> applied_ms=<a> repaint_ms=<r>
+//! sample 1 round=1 sort=name:ascending at_s=<s> total_ms=<x> applied_ms=<a> repaint_ms=<r> cells_built=<c>
 //! ...
 //! ```
 //!
@@ -28,7 +28,9 @@
 //! click gave, when it was clicked (seconds from the probe's start), its
 //! time, and that time split at the re-sorted page's arrival: from the
 //! click to the page applied, and from there to the repaint. A click never
-//! painted is `timed_out=yes`, without the repaint. The sample lines have
+//! painted is `timed_out=yes`, without the repaint. Each ends with the
+//! result cells built from scratch, not reused, between the click and the
+//! sample (0 when the table reuses its cell views). The sample lines have
 //! spaces, so a script that reads `key=value` lines never takes them for
 //! metrics.
 
@@ -175,6 +177,7 @@ fn listed(t0: Instant, rows: usize) -> Observed {
         last_applied: Some(at(t0, 100)),
         last_draw: Some(at(t0, 110)),
         rows,
+        cells_built: 0,
     }
 }
 
@@ -415,12 +418,15 @@ fn each_timed_click_is_listed_with_its_round_sort_and_split() {
     assert_eq!(
         lines[0],
         "sample 1 round=1 sort=name:ascending at_s=0.480 \
-         total_ms=5.00 applied_ms=3.00 repaint_ms=2.00"
+         total_ms=5.00 applied_ms=3.00 repaint_ms=2.00 cells_built=0"
     );
     assert!(lines[1].starts_with("sample 2 round=1 sort=name:descending at_s=0.490 "));
     assert!(lines[per_round].starts_with("sample 9 round=2 sort=name:ascending "));
     assert!(lines[per_round + 4].starts_with("sample 13 round=2 sort=size:ascending "));
-    assert!(lines[per_round + 4].ends_with(" total_ms=21.00 applied_ms=15.00 repaint_ms=6.00"));
+    assert!(
+        lines[per_round + 4]
+            .ends_with(" total_ms=21.00 applied_ms=15.00 repaint_ms=6.00 cells_built=0")
+    );
     assert!(lines[2 * per_round - 1].starts_with("sample 16 round=2 sort=modified:descending "));
     assert_eq!(run.probe().samples()[per_round + 4], ms(21));
 }
@@ -452,7 +458,7 @@ fn a_click_never_painted_is_listed_as_timed_out() {
         sample_lines(run.probe()),
         [format!(
             "sample 1 round=1 sort=name:descending at_s=0.400 \
-             total_ms={timeout_ms} applied_ms=4.00 timed_out=yes"
+             total_ms={timeout_ms} applied_ms=4.00 timed_out=yes cells_built=0"
         )]
     );
 
@@ -466,7 +472,53 @@ fn a_click_never_painted_is_listed_as_timed_out() {
         sample_lines(run.probe()),
         [format!(
             "sample 1 round=1 sort=name:descending at_s=0.400 \
-             total_ms={timeout_ms} timed_out=yes"
+             total_ms={timeout_ms} timed_out=yes cells_built=0"
         )]
+    );
+}
+
+/// Each sample counts the result cells built from scratch for its click:
+/// the ones built before it (the first page's) are not counted, and a page
+/// shown with reused cell views counts none.
+#[test]
+fn each_sample_counts_the_cells_built_for_its_click() {
+    let t0 = Instant::now();
+    let start = 100 + QUIET.as_millis() as u64;
+    let mut run = SortRun::new(t0, 0, 1);
+    let mut seen = listed(t0, 100);
+    // The first page built 75 cells before the probe clicked.
+    seen.cells_built = 75;
+    assert_eq!(
+        run.tick(at(t0, start), seen, false),
+        SortAction::Click(Column::Name)
+    );
+    run.clicked(at(t0, start), NAME_DESCENDING);
+    // This page rebuilt 60 cells.
+    seen.last_applied = Some(at(t0, start + 2));
+    seen.last_draw = Some(at(t0, start + 9));
+    seen.cells_built = 135;
+    assert_eq!(
+        run.tick(at(t0, start + 10), seen, false),
+        SortAction::Click(Column::Name)
+    );
+    run.clicked(at(t0, start + 10), SortState::default());
+    // This one reused every cell view.
+    seen.last_applied = Some(at(t0, start + 12));
+    seen.last_draw = Some(at(t0, start + 19));
+    assert_eq!(
+        run.tick(at(t0, start + 20), seen, false),
+        SortAction::Click(Column::Path)
+    );
+
+    let lines = sample_lines(run.probe());
+    assert!(
+        lines[0].ends_with(" repaint_ms=7.00 cells_built=60"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].ends_with(" repaint_ms=7.00 cells_built=0"),
+        "{}",
+        lines[1]
     );
 }

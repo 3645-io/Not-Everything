@@ -317,6 +317,10 @@ pub struct Observed {
     pub last_draw: Option<Instant>,
     /// Rows in the results shown.
     pub rows: usize,
+    /// Result cells built so far rather than reused (the re-sort probe
+    /// lists them per click: a page that reuses the table's cell views
+    /// builds none).
+    pub cells_built: u64,
 }
 
 impl Observed {
@@ -536,6 +540,7 @@ mod tests {
             last_applied: Some(at(t0, 1)),
             last_draw: Some(at(t0, 2)),
             rows: 1,
+            cells_built: 0,
         };
         assert_eq!(run.tick(at(t0, 3), seen), ProbeAction::SetQuery("a".into()));
         assert_eq!(run.tick(at(t0, 1_000), seen), ProbeAction::Wait);

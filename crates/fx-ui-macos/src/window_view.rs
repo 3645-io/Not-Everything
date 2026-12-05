@@ -3,8 +3,9 @@
 //! applies: what the results card holds ([`body`]), the look of a row
 //! ([`row_surface`], [`glyph_tint`]), of a column header ([`header_text`],
 //! [`sort_glyph`]) and of a button ([`button_surface`]), what a click on a
-//! syntax example types ([`with_example`]), and where matches are
-//! highlighted in a folder shown from "~" ([`folder_highlights`]).
+//! syntax example types ([`with_example`]), where matches are
+//! highlighted in a folder shown from "~" ([`folder_highlights`]), and
+//! which rows a new page refreshes ([`rows_to_refresh`]).
 
 #![forbid(unsafe_code)]
 
@@ -116,6 +117,20 @@ pub fn with_example(query: &str, example: &str) -> String {
     } else {
         format!("{kept} {example}")
     }
+}
+
+/// The rows whose cells a new page of `rows` rows refreshes: the rows the
+/// table holds views for, its `prepared` rows and its `visible` ones (which
+/// the prepared ones take in, once laid out), that the page still has.
+/// Rows past the page's end lose their views, and rows it adds get theirs
+/// when they are shown. An empty range adds no rows.
+pub fn rows_to_refresh(prepared: Range<usize>, visible: Range<usize>, rows: usize) -> Range<usize> {
+    let mut held = [prepared, visible].into_iter().filter(|r| !r.is_empty());
+    let Some(first) = held.next() else {
+        return 0..0;
+    };
+    let span = held.fold(first, |a, b| a.start.min(b.start)..a.end.max(b.end));
+    span.start.min(rows)..span.end.min(rows)
 }
 
 /// The highlighted `ranges` of `folder` (UTF-16 units, as the search's
