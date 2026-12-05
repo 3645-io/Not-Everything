@@ -13,7 +13,14 @@
 //! <name>_p50_ms=<y>
 //! <name>_samples=<k>
 //! <name>_entries=<n>
+//! sample <i> <detail>
 //! ```
+//!
+//! A sample recorded with a detail ([`LatencyProbe::record_with`]) gets a
+//! `sample` line, numbered from 1 in the order recorded. The re-sort probe
+//! writes one per click, so a slow p95 can be traced to the clicks behind
+//! it. A sample line has spaces, so it never reads as a `key=value` metric
+//! line, which `scripts/perf-check.sh` copies into its `metrics.txt`.
 //!
 //! The GATE line has the form `fx_bench::gate::parse_gate_lines` reads.
 //! Percentiles are nearest-rank ([`fx_bench::Stats`]), a p95 exactly at the
@@ -76,6 +83,8 @@ pub struct LatencyProbe {
     kind: LatencyKind,
     entries: usize,
     samples: Vec<Duration>,
+    /// Each sample's detail, if it was recorded with one.
+    details: Vec<Option<String>>,
 }
 
 impl LatencyProbe {
@@ -85,6 +94,7 @@ impl LatencyProbe {
             kind,
             entries,
             samples: Vec::new(),
+            details: Vec::new(),
         }
     }
 
@@ -106,6 +116,15 @@ impl LatencyProbe {
     /// Records one latency.
     pub fn record(&mut self, latency: Duration) {
         self.samples.push(latency);
+        self.details.push(None);
+    }
+
+    /// Records one latency with its `detail`, which the report lists on a
+    /// `sample` line of its own. `detail` should be `key=value` fields
+    /// separated by spaces.
+    pub fn record_with(&mut self, latency: Duration, detail: String) {
+        self.samples.push(latency);
+        self.details.push(Some(detail));
     }
 
     /// The latencies recorded, in order.
@@ -161,7 +180,8 @@ impl LatencyProbe {
         out
     }
 
-    /// The report: the header, the GATE line and the metric lines.
+    /// The report: the header, the GATE line, the metric lines and the
+    /// sample lines.
     pub fn report_text(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(
@@ -172,6 +192,11 @@ impl LatencyProbe {
         let _ = writeln!(out, "{}", self.gate_line());
         for line in self.metric_lines() {
             let _ = writeln!(out, "{line}");
+        }
+        for (i, detail) in self.details.iter().enumerate() {
+            if let Some(detail) = detail {
+                let _ = writeln!(out, "sample {} {detail}", i + 1);
+            }
         }
         out
     }

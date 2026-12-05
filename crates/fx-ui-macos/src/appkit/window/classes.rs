@@ -3281,6 +3281,13 @@ impl WinController {
         }
     }
 
+    /// The results' sort, which the re-sort probe reads after it clicks a
+    /// column title.
+    #[cfg(feature = "measure")]
+    pub(super) fn sort_state(&self) -> SortState {
+        self.ivars().results.borrow().sort()
+    }
+
     /// Prints the gate probe's report, writes it to its output file and
     /// quits (exit code 1 when the file cannot be written, for example
     /// because one is already there).
