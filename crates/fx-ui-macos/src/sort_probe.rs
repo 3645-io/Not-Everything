@@ -19,13 +19,30 @@
 //!
 //! A click whose repaint does not come within [`STEP_TIMEOUT`] is recorded
 //! as that slow. The report is a [`LatencyProbe`] of kind [`SORT`].
+//!
+//! The report lists each timed click on a `sample` line
+//! ([`LatencyProbe::record_with`]), so a slow p95 can be traced to its
+//! clicks: its round, the sort the click gave, when it was clicked (seconds
+//! from the probe's start), its time, and that time split where the
+//! re-sorted page arrives, from the click to the page applied
+//! (`applied_ms`: the controller, the search worker's re-sort and the page)
+//! and from there to the repaint (`repaint_ms`: the wait for the display
+//! pass and the draw):
+//!
+//! ```text
+//! sample 1 round=1 sort=name:ascending at_s=0.512 total_ms=8.41 applied_ms=7.90 repaint_ms=0.51
+//! ```
+//!
+//! A click never painted is `timed_out=yes`, without `repaint_ms`, and
+//! without `applied_ms` when no page came.
 
 #![forbid(unsafe_code)]
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use crate::columns::Column;
-use crate::gate_probe::{Observed, STEP_TIMEOUT};
+use crate::columns::{Column, SortState};
+use crate::gate_probe::{Observed, STEP_TIMEOUT, ms};
 use crate::latency_probe::{LIST_TIMEOUT, LatencyKind, LatencyProbe, list_settled};
 
 /// The gate: re-sort to repaint, p95 at most 50 ms.
@@ -82,6 +99,8 @@ pub struct SortRun {
     started: Instant,
     clicks: Vec<Column>,
     untimed: usize,
+    /// The sort the last click gave, from [`SortRun::clicked`].
+    sorted: Option<SortState>,
     phase: Phase,
 }
 
@@ -94,6 +113,7 @@ impl SortRun {
             started,
             clicks: sort_clicks(warm_up + rounds),
             untimed: sort_clicks(warm_up).len(),
+            sorted: None,
             phase: Phase::Listing,
         }
     }
@@ -113,11 +133,12 @@ impl SortRun {
         self.phase == Phase::Done
     }
 
-    /// The window sent the click for [`SortAction::Click`] at `at`: the
-    /// sample starts there.
-    pub fn clicked(&mut self, at: Instant) {
+    /// The window sent the click for [`SortAction::Click`] at `at`, and its
+    /// results are now sorted by `sort`: the sample starts there.
+    pub fn clicked(&mut self, at: Instant, sort: SortState) {
         if let Phase::Clicking { at: Some(t), .. } = &mut self.phase {
             *t = at;
+            self.sorted = Some(sort);
         }
     }
 
@@ -148,13 +169,17 @@ impl SortRun {
                         index,
                         at: Some(now),
                     };
+                    // A click the window could not send never reports its
+                    // sort, and must not be listed with the one before.
+                    self.sorted = None;
                     return SortAction::Click(column);
                 }
                 Phase::Clicking {
                     index,
                     at: Some(at),
                 } => {
-                    let latency = match seen.painted_since(at) {
+                    let drawn = seen.painted_since(at);
+                    let latency = match drawn {
                         Some(drawn) => drawn.saturating_duration_since(at),
                         None if now.saturating_duration_since(at) >= STEP_TIMEOUT => {
                             now.saturating_duration_since(at)
@@ -162,7 +187,9 @@ impl SortRun {
                         None => return SortAction::Wait,
                     };
                     if index >= self.untimed {
-                        self.probe.record(latency);
+                        let applied = seen.last_applied.filter(|&a| a >= at);
+                        let detail = self.detail(index, at, latency, applied, drawn);
+                        self.probe.record_with(latency, detail);
                     }
                     self.phase = Phase::Clicking {
                         index: index + 1,
@@ -172,5 +199,45 @@ impl SortRun {
                 Phase::Done => return SortAction::Finish,
             }
         }
+    }
+
+    /// The `sample` line's fields for click `index`, clicked at `at`, timed
+    /// at `latency`, its page applied at `applied` and drawn at `drawn`.
+    fn detail(
+        &self,
+        index: usize,
+        at: Instant,
+        latency: Duration,
+        applied: Option<Instant>,
+        drawn: Option<Instant>,
+    ) -> String {
+        let per_round = sort_clicks(1).len();
+        let round = (index - self.untimed) / per_round + 1;
+        let sort = self
+            .sorted
+            .map_or_else(|| "-".to_string(), |s| s.to_string());
+        let at_s = at.saturating_duration_since(self.started).as_secs_f64();
+        let mut out = format!(
+            "round={round} sort={sort} at_s={at_s:.3} total_ms={:.2}",
+            ms(latency)
+        );
+        if let Some(applied) = applied {
+            let _ = write!(
+                out,
+                " applied_ms={:.2}",
+                ms(applied.saturating_duration_since(at))
+            );
+        }
+        match (applied, drawn) {
+            (Some(applied), Some(drawn)) => {
+                let _ = write!(
+                    out,
+                    " repaint_ms={:.2}",
+                    ms(drawn.saturating_duration_since(applied))
+                );
+            }
+            _ => out.push_str(" timed_out=yes"),
+        }
+        out
     }
 }

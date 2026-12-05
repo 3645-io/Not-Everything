@@ -15,8 +15,9 @@
 //!   and the sample ends when that returns.
 //! - The re-sort probe sends a column title's action, as a click on it
 //!   does, so the sample covers `headerClicked:`, the search worker and the
-//!   repaint; it reads the times the window records (`observed`) at the
-//!   display rate.
+//!   repaint; it passes the sort the click gave (`sort_state`) to the run,
+//!   and reads the times the window records (`observed`) at the display
+//!   rate.
 //! - `--window search` puts the text in the search field and sends the
 //!   field's action, as typing does, before the run loop starts.
 //!   `--window hidden` waits until the launched app is active (at most
@@ -236,7 +237,7 @@ impl ProbeTicker {
                         // and its target the controller; the title is the
                         // sender, as when it is clicked.
                         unsafe { title.sendAction_to(action, target.as_deref()) };
-                        run.clicked(at);
+                        run.clicked(at, c.sort_state());
                     }
                     SortAction::Finish => {
                         finish(self.mtm(), run.probe(), out);
