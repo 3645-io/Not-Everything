@@ -10,9 +10,10 @@
 //! standard ones. Cells are [`ResultCell`]s holding a label (and in the
 //! Name column a shared template glyph); their colours don't change with
 //! the selection, so AppKit's emphasized background style is kept out.
-//! The table keeps its row and cell views when a new page is shown (see
-//! `WinController`'s `show_page`), so a page builds none: each cell comes
-//! back from the table's reuse queue with the new text.
+//! The table keeps its row and cell views when a new page changes the row
+//! count little (see `WinController`'s `show_page`), so such a page builds
+//! none: each cell comes back from the table's reuse queue with the new
+//! text.
 //!
 //! The column titles sit in a [`HeaderStrip`] that follows the rows when
 //! they scroll sideways. Between the titles, a [`ColumnDivider`] after

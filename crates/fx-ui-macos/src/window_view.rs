@@ -5,7 +5,8 @@
 //! [`sort_glyph`]) and of a button ([`button_surface`]), what a click on a
 //! syntax example types ([`with_example`]), where matches are
 //! highlighted in a folder shown from "~" ([`folder_highlights`]), and
-//! which rows a new page refreshes ([`rows_to_refresh`]).
+//! how the table shows a new page ([`keeps_row_views`],
+//! [`rows_to_refresh`]).
 
 #![forbid(unsafe_code)]
 
@@ -117,6 +118,26 @@ pub fn with_example(query: &str, example: &str) -> String {
     } else {
         format!("{kept} {example}")
     }
+}
+
+/// The most rows a new page may add or remove and still be shown in the
+/// table's kept row and cell views ([`keeps_row_views`]). Telling the table
+/// its row count changed costs time in proportion to the rows it gains or
+/// loses: about 90 ns a row removed on the measuring Mac, so a keystroke
+/// that narrows 2.4M results to 1.1M spent 115 ms there. Reloading the
+/// table costs about the same for any count (some 8 ms: it builds the
+/// visible cells again), so past this many rows, under 1 ms of the former,
+/// a page reloads the table.
+pub const MAX_KEPT_ROW_CHANGE: usize = 10_000;
+
+/// Whether a page that takes the table from `old_rows` to `new_rows` rows
+/// keeps its row and cell views, refreshing their contents
+/// ([`rows_to_refresh`]), rather than reloading the table: when the count
+/// changes by at most [`MAX_KEPT_ROW_CHANGE`] rows, as for a re-sort, a
+/// refresh after file changes, or a keystroke that narrows a search a
+/// little.
+pub fn keeps_row_views(old_rows: usize, new_rows: usize) -> bool {
+    old_rows.abs_diff(new_rows) <= MAX_KEPT_ROW_CHANGE
 }
 
 /// The rows whose cells a new page of `rows` rows refreshes: the rows the

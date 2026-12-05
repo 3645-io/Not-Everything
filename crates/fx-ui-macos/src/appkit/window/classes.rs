@@ -115,7 +115,7 @@ use crate::quit::{QuitStep, quit_steps};
 use crate::source::{ResultPage, ResultsSource};
 use crate::status_view::{Copied, StatusInput, status_view};
 use crate::theme::{Theme, Token, TypeStyle, metrics, styles};
-use crate::window_view::{body, folder_highlights, rows_to_refresh, with_example};
+use crate::window_view::{body, folder_highlights, keeps_row_views, rows_to_refresh, with_example};
 
 type Source = Arc<dyn ResultsSource>;
 
@@ -693,6 +693,8 @@ pub(crate) struct WinIvars {
     search_time: Cell<Option<Duration>>,
     /// Counts the pages shown, so cached highlights belong to one.
     page_serial: Cell<u64>,
+    /// The row count the table was last given (`show_page`).
+    table_rows: Cell<usize>,
     /// Match highlighting.
     highlighting: RefCell<Highlighting>,
     /// The row under the pointer.
@@ -1247,6 +1249,7 @@ impl WinController {
             home: fx_fs_macos::fda::user_home().and_then(|h| h.into_os_string().into_string().ok()),
             search_time: Cell::new(None),
             page_serial: Cell::new(0),
+            table_rows: Cell::new(0),
             highlighting: RefCell::new(Highlighting::default()),
             hover_row: Cell::new(None),
             focus: Cell::new(Focus::SearchField),
@@ -2010,18 +2013,25 @@ impl WinController {
         }
     }
 
-    /// Puts the page just applied in the table, keeping its row and cell
-    /// views: the table takes the new row count, then the rows it holds
-    /// views for ([`rows_to_refresh`]) take their new contents from
-    /// [`Self::cell_view`], which gets each cell back from the table's
-    /// reuse queue. Not `reloadData`: it removes every row and cell view and
-    /// empties that queue, so the next display pass built them all again,
+    /// Puts the page just applied in the table. When the row count changes
+    /// little ([`keeps_row_views`]: a re-sort, a refresh, most keystrokes)
+    /// the table keeps its row and cell views: it takes the new row count,
+    /// then the rows it holds views for ([`rows_to_refresh`]) take their new
+    /// contents from [`Self::cell_view`], which gets each cell back from the
+    /// table's reuse queue. `reloadData` removes every row and cell view and
+    /// empties that queue, so the next display pass builds them all again:
     /// about 60 cells and half of a re-sort's main-thread time, which pushed
-    /// a page's draw past its frame (S6).
+    /// a page's draw past its frame (S6). It stays for a large change in
+    /// the row count, which it handles in the same time for any count.
     fn show_page(&self, ui: &WinUi) {
         let table = &ui.table;
-        table.noteNumberOfRowsChanged();
         let rows = self.ivars().results.borrow().row_count();
+        let old_rows = self.ivars().table_rows.replace(rows);
+        if !keeps_row_views(old_rows, rows) {
+            table.reloadData();
+            return;
+        }
+        table.noteNumberOfRowsChanged();
         let prepared = row_range(table.rowsInRect(table.preparedContentRect()));
         let visible = row_range(table.rowsInRect(table.visibleRect()));
         let refresh = rows_to_refresh(prepared, visible, rows);
