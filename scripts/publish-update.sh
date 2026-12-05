@@ -23,10 +23,13 @@
 #      minimum) and signs the finished feed too (the app requires a signed
 #      feed). The feed as it was is kept in DIR/appcast-before.xml: rolling
 #      back is uploading that file again with the feed's headers.
-#   3. With --publish: refuses when the host already serves the zip (a
-#      published version is immutable), uploads the zip, checks that the
-#      host serves the same bytes, uploads the feed last, and checks that the
-#      host serves the same feed bytes with no-cache.
+#   3. With --publish: asks the bucket, never the public host, whether it
+#      holds the zip (the CDN keeps a 404 it served, which would hide the
+#      upload); refuses when it holds other bytes (a published version is
+#      immutable), and skips the upload when it holds the same bytes, so a
+#      publish that stopped after the zip can be run again to finish. Then
+#      checks that the host serves the zip's bytes, uploads the feed last,
+#      and checks that the host serves the same feed bytes with no-cache.
 #
 # The zip goes up first and the feed last, so the feed never names a file
 # that isn't there.
@@ -222,11 +225,36 @@ keychain_item() {
     security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$1" -w 2>/dev/null || true
 }
 
-upload_object() {
-    endpoint=${NE_UPDATES_ENDPOINT:-}
-    if [ "$PUBLISH" -eq 1 ] && [ -z "$endpoint" ]; then
-        endpoint=$(keychain_item endpoint)
+# The bucket's endpoint: NE_UPDATES_ENDPOINT, or with --publish the
+# keychain's; nothing for a dry run without NE_UPDATES_ENDPOINT.
+bucket_endpoint() {
+    if [ -n "${NE_UPDATES_ENDPOINT:-}" ]; then
+        printf '%s\n' "$NE_UPDATES_ENDPOINT"
+    elif [ "$PUBLISH" -eq 1 ]; then
+        keychain_item endpoint
     fi
+}
+
+# Runs the AWS command "$@" with the bucket's token: the profile
+# NE_UPDATES_PROFILE names (already among the arguments), or the keychain's.
+# R2 takes the region "auto", and checksums only where S3 requires them.
+bucket_run() {
+    if [ -n "${NE_UPDATES_PROFILE:-}" ]; then
+        AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+            AWS_RESPONSE_CHECKSUM_VALIDATION=when_required "$@"
+    else
+        key_id=$(keychain_item access-key-id)
+        secret=$(keychain_item secret-access-key)
+        [ -n "$key_id" ] && [ -n "$secret" ] ||
+            fail "--publish needs the bucket's token: the keychain items $KEYCHAIN_SERVICE (accounts access-key-id and secret-access-key), or a profile in NE_UPDATES_PROFILE"
+        AWS_ACCESS_KEY_ID=$key_id AWS_SECRET_ACCESS_KEY=$secret AWS_DEFAULT_REGION=auto \
+            AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+            AWS_RESPONSE_CHECKSUM_VALIDATION=when_required "$@"
+    fi
+}
+
+upload_object() {
+    endpoint=$(bucket_endpoint)
     set -- aws s3api put-object \
         --endpoint-url "${endpoint:-https://ACCOUNT_ID.r2.cloudflarestorage.com}" \
         --bucket "$UPDATES_BUCKET" \
@@ -237,27 +265,43 @@ upload_object() {
     if [ "$PUBLISH" -eq 1 ]; then
         [ -n "$endpoint" ] ||
             fail "--publish needs the bucket's endpoint: the keychain item $KEYCHAIN_SERVICE (account endpoint), or NE_UPDATES_ENDPOINT"
-        # R2 takes the region "auto", and checksums only where S3 requires them.
-        if [ -n "${NE_UPDATES_PROFILE:-}" ]; then
-            AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
-                AWS_RESPONSE_CHECKSUM_VALIDATION=when_required "$@" >/dev/null ||
-                fail "the upload of $2 failed"
-        else
-            key_id=$(keychain_item access-key-id)
-            secret=$(keychain_item secret-access-key)
-            [ -n "$key_id" ] && [ -n "$secret" ] ||
-                fail "--publish needs the bucket's token: the keychain items $KEYCHAIN_SERVICE (accounts access-key-id and secret-access-key), or a profile in NE_UPDATES_PROFILE"
-            AWS_ACCESS_KEY_ID=$key_id AWS_SECRET_ACCESS_KEY=$secret AWS_DEFAULT_REGION=auto \
-                AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
-                AWS_RESPONSE_CHECKSUM_VALIDATION=when_required "$@" >/dev/null ||
-                fail "the upload of $2 failed"
-        fi
+        bucket_run "$@" >/dev/null || fail "the upload of $2 failed"
     else
         for word in "$@"; do
             printf ' %s' "$(shell_word "$word")"
         done
         printf '\n'
     fi
+}
+
+# bucket_object KEY prints the size and the MD5 of the object at KEY in the
+# bucket ("5044367 b63dfb15...": a single-part upload's ETag is its MD5), or
+# nothing when the bucket has none, and stops on any other answer. Only with
+# --publish: a dry run never contacts the bucket. It asks the bucket, never
+# the public host: the CDN in front of the host keeps a 404 it served, so a
+# look at the public URL before the upload hid the new file from the check
+# after it, and from every download (0.7.0-RC-1's publish stopped on that).
+bucket_object() {
+    bo_key=$1
+    endpoint=$(bucket_endpoint)
+    [ -n "$endpoint" ] ||
+        fail "--publish needs the bucket's endpoint: the keychain item $KEYCHAIN_SERVICE (account endpoint), or NE_UPDATES_ENDPOINT"
+    set -- aws s3api head-object --endpoint-url "$endpoint" --bucket "$UPDATES_BUCKET" \
+        --key "$bo_key" --query '[ContentLength, ETag]' --output text
+    if [ -n "${NE_UPDATES_PROFILE:-}" ]; then
+        set -- "$@" --profile "$NE_UPDATES_PROFILE"
+    fi
+    bo_err=$OUT/bucket-object-$$.err
+    if bo_said=$(bucket_run "$@" 2>"$bo_err"); then
+        # The tool's text: the size, a tab, and the ETag in quotes.
+        printf '%s\n' "$bo_said" | tr -d '"' |
+            awk 'NF == 2 && $1 ~ /^[0-9]+$/ { print $1, $2; found = 1; exit } END { exit !found }' ||
+            fail "cannot read the bucket's answer about $bo_key: $bo_said"
+        return 0
+    fi
+    ! grep -q -e '(404)' -e 'Not Found' "$bo_err" ||
+        return 0
+    fail "cannot ask the bucket whether it holds $bo_key: $(tail -n 1 "$bo_err")"
 }
 
 # The HTTP status of $1, fetched into $2, with the headers in $2.headers.
@@ -314,12 +358,25 @@ echo "The signed feed: $FEED"
 
 step "Upload, in this order"
 [ "$PUBLISH" -eq 1 ] || echo "Not uploaded (no --publish). It would run, in this order:"
+ZIP_HELD=
 if [ "$PUBLISH" -eq 1 ]; then
-    code=$(fetch "$ZIP_URL" "$OUT/served-exists-$$") || code=000
-    [ "$code" != 200 ] || fail "the host already serves $ZIP_URL; a published version is immutable, so nothing was uploaded"
+    # The bucket, not the public host (bucket_object says why).
+    held=$(bucket_object "$ZIP_KEY") || exit 1
+    if [ -n "$held" ]; then
+        [ "$held" = "$LENGTH $(/sbin/md5 -q "$ZIP")" ] ||
+            fail "the bucket already holds $ZIP_KEY with other bytes; a published version is immutable, so nothing was uploaded"
+        ZIP_HELD=1
+    fi
 fi
 echo "1. the zip, immutable:"
-upload_object "$ZIP" "$ZIP_KEY" "$ZIP_TYPE" "$ZIP_CACHE"
+if [ -n "$ZIP_HELD" ]; then
+    echo "The bucket already holds this zip, byte for byte (a publish that stopped after uploading it); not uploaded again"
+elif [ "$PUBLISH" -eq 1 ]; then
+    upload_object "$ZIP" "$ZIP_KEY" "$ZIP_TYPE" "$ZIP_CACHE"
+else
+    echo "   first ask the bucket for $ZIP_KEY: the same bytes skip the upload, other bytes stop the publish"
+    upload_object "$ZIP" "$ZIP_KEY" "$ZIP_TYPE" "$ZIP_CACHE"
+fi
 if [ "$PUBLISH" -eq 1 ]; then
     check_served "$ZIP" "$ZIP_URL" immutable
 else

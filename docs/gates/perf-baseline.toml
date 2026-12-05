@@ -29,30 +29,29 @@
 [meta]
 machine = "Apple M4 Pro, 24 GB, macOS 27"
 cache = "warm"
-build = "0.6.0"
-date = "2026-11-14"
+build = "0.7.0"
+date = "2026-12-04"
 # The build and date of the `pr_baseline` values. The pr tier runs its
 # background phases for 10 minutes under 20 file operations a second (`fx-bench
 # churn`), the rc tier for 30 minutes without, so the background metrics
 # (B1 to B6, M1, M2) carry a pr-tier baseline too: 0.5.0 at f1d1d5d measured
 # with its own scripts/perf-check.sh --tier pr --step background (macOS
 # 27.2.1, AC power, warm cache, display on, about 3.08M files on the disk,
-# 14 Nov 2026). 0.6.0 had no pr-tier run: the owner chose on 14 Nov 2026 to
-# move the gate to absolute targets in 0.7.0, so 0.5.0's stay. With a target,
+# 14 Nov 2026). 0.6.0 had no pr-tier run, as the owner chose on 14 Nov 2026
+# to move the gate to absolute targets in 0.7.0, and 0.7.0's pr runs were of
+# its feature branches, so 0.5.0's stay. With a target,
 # a metric's pr_baseline is shown, not judged. M1 and M2 hold it per million
 # files of the phase's index (2,077,595 entries).
 pr_build = "0.5.0"
 pr_date = "2026-11-14"
 # The rows of the summary table in a release's notes (fx-bench perf-release).
 summary = "B1 B4 B7 B2 M1 S1 S5 F1 F6 F2"
-# `baseline` values: the rc tier at b5855ec, the code 0.6.0-RC-1 and RC-2
-# were built from (0.6.0 was built from RC-2's tree, which differs only in
-# scripts, tests and the changelog; macOS 27.2.1, AC power, warm cache,
-# 14 Nov 2026), with the published 0.6.0 DMG's size
-# (docs/gates/releases/0.6.0.txt). 0.6.0 was released on targets: S7 and F6
-# failed only their regression checks in that run and passed re-run alone,
-# and their baselines now hold that run's readings. The exceptions accepted
-# for 0.6.0 (S3, F3) held only until 0.6.0 and are removed. Metrics the rc
+# `baseline` values: the rc tier at b198f8a, the code 0.7.0-RC-1 and RC-2
+# were built from (0.7.0 was built from RC-2's tree, which differs only in
+# documents, scripts and tests; macOS 27.2.1, AC power, warm cache,
+# 4 Dec 2026, about 2.49M files in the window probes' index), with the
+# published 0.7.0 DMG's size (docs/gates/releases/0.7.0.txt). S6's baseline
+# holds that run's 21.37 ms, the miss its known gap records. Metrics the rc
 # tier doesn't judge (O2) and every `quick_baseline` keep their earlier
 # values.
 
@@ -70,10 +69,10 @@ aggregate = "mean"
 tiers = "pr rc"
 known_gap = "Quiet background (run 2.21): measured with the Mac's own activity until the quiet-folder phases"
 m1_target = 0.1
-baseline = 0.218
+baseline = 0.206
 pr_baseline = 1.314
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [B2]
 name = "CPU, window showing a search"
@@ -87,10 +86,10 @@ aggregate = "mean"
 tiers = "pr rc"
 known_gap = "Quiet background (run 2.21): the shown search re-runs for unrelated file activity"
 m1_target = 1
-baseline = 3.371
+baseline = 3.791
 pr_baseline = 39.398
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 # The busiest interval varies a lot between runs, so its allowance is wide.
 [B3]
@@ -103,10 +102,10 @@ allow_pct = 25
 aggregate = "max"
 tiers = "pr rc"
 gated = false
-baseline = 18.515
+baseline = 24.809
 pr_baseline = 40.953
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [B4]
 name = "CPU energy, window hidden"
@@ -119,10 +118,10 @@ allow_floor = 5
 aggregate = "mean"
 tiers = "pr rc"
 gated = false
-baseline = 1.041
+baseline = 1.365
 pr_baseline = 5.814
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [B5]
 name = "CPU energy, window showing a search"
@@ -135,10 +134,10 @@ allow_floor = 5
 aggregate = "mean"
 tiers = "pr rc"
 gated = false
-baseline = 44.033
+baseline = 55.691
 pr_baseline = 475.845
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [B6]
 name = "Wakeups a second, window hidden"
@@ -152,10 +151,10 @@ aggregate = "mean"
 tiers = "pr rc"
 known_gap = "Quiet background (run 2.21): measured with the Mac's own activity until the quiet-folder phases"
 m1_target = 1
-baseline = 1.393
+baseline = 1.862
 pr_baseline = 0.217
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [B7]
 name = "Disk writes a day"
@@ -170,8 +169,8 @@ tiers = "pr rc"
 known_gap = "Incremental saves (run 2.22): each compaction rewrites the whole index"
 m1_target = 250
 baseline = 0
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 # Gated again at the owner's target of 14 Nov 2026: at most 250 MB a day at
 # 10M files on a realistic day (1 GB a hard ceiling). It was tracked from
 # 12 Nov 2026 (#29) until a target was set. With the projected compaction
@@ -191,10 +190,10 @@ tiers = "pr rc"
 per_scale = 1000000
 per_key = "hidden_index_entries"
 m1_target = 60
-baseline = 46.444
+baseline = 42.531313
 pr_baseline = 46.592
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [M2]
 name = "Memory, window showing a search, per million files"
@@ -208,10 +207,10 @@ per_scale = 1000000
 per_key = "search_index_entries"
 m1_target = 80
 known_gap = "Quiet background (run 2.21): under file activity, a shown search makes each batch copy the sort orders"
-baseline = 60.738
+baseline = 61.465385
 pr_baseline = 84.762
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [M3]
 name = "Memory peak during the first scan, against the hidden memory"
@@ -226,9 +225,9 @@ known_gap = "Lower scan peak (run 2.25): the first scan holds a second full copy
 per_scale = 1
 per_key = "hidden_footprint_mb"
 m1_target = 2
-baseline = 4.017
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline = 4.493384
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [M4]
 name = "Index in memory, per file"
@@ -240,10 +239,10 @@ allow_pct = 5
 aggregate = "max"
 tiers = "quick pr rc"
 gated = false
-baseline = 88.1
+baseline = 88.85
 quick_baseline = 85.25
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [M5]
 name = "Saved index on disk, per file"
@@ -260,8 +259,8 @@ known_gap = "Smaller index file (run 2.26): a later store format"
 m1_target = 45
 baseline = 79.8
 quick_baseline = 79.8
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 # --- Search speed -----------------------------------------------------------
 
@@ -279,10 +278,10 @@ scale_min = 2000000
 tiers = "quick pr rc"
 known_gap = "Faster engine search (run 2.27): 7.4 ms on the M4 Pro's 12 cores is about 19 ms on an M1"
 m1_target = 16
-baseline = 7.428
+baseline = 7.188
 quick_baseline = 0.987
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [S3]
 name = "Regex search, 2M files (p95)"
@@ -297,10 +296,10 @@ scale_key = "engine_entries"
 scale_min = 2000000
 tiers = "quick pr rc"
 m1_target = 250
-baseline = 70.271
+baseline = 56.001
 quick_baseline = 6.798
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [S4]
 name = "Full-path search, 2M files (p95)"
@@ -315,10 +314,10 @@ scale_key = "engine_entries"
 scale_min = 2000000
 tiers = "quick pr rc"
 m1_target = 250
-baseline = 21.711
+baseline = 37.074
 quick_baseline = 2.627
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [S5]
 name = "Keystroke to results (p95)"
@@ -334,10 +333,10 @@ scale_min = 1000000
 tiers = "quick pr rc"
 known_gap = "Faster engine search (run 2.27): each keystroke waits for a search, about 7 ms at 2M files; 0.7.0 runs within 1 ms of 30 ms"
 m1_target = 50
-baseline = 28.51
+baseline = 29.7
 quick_baseline = 24.96
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [S6]
 name = "Re-sort a column (p95)"
@@ -351,11 +350,12 @@ aggregate = "median"
 scale_key = "sort_entries"
 scale_min = 1000000
 tiers = "quick pr rc"
+known_gap = "Slow re-sorts in full runs (0.7.0 follow-up): 2 of 40 took about 21 ms in both full runs of 0.7.0; 9.6 ms re-run alone, median 8.4 ms"
 m1_target = 50
-baseline = 8.61
+baseline = 21.37
 quick_baseline = 8.47
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [S7]
 name = "Scroll frame time (p95)"
@@ -370,10 +370,10 @@ scale_key = "ui_entries"
 scale_min = 1000000
 tiers = "quick pr rc"
 m1_target = 8.3
-baseline = 2.78
+baseline = 3.33
 quick_baseline = 1.02
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 # --- Freshness and start-up -------------------------------------------------
 
@@ -390,10 +390,10 @@ scale_key = "freshness_ops"
 scale_min = 1000
 tiers = "quick pr rc"
 m1_target = 500
-baseline = 187.994
+baseline = 187.338
 quick_baseline = 187.083
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [F2]
 name = "Launch to first result"
@@ -407,10 +407,10 @@ scale_key = "ui_entries"
 scale_min = 1000000
 tiers = "quick pr rc"
 m1_target = 1000
-baseline = 467.21
+baseline = 564.24
 quick_baseline = 190.93
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [F3]
 name = "Shortcut to window ready (p95)"
@@ -425,10 +425,10 @@ scale_key = "summon_entries"
 scale_min = 1000000
 tiers = "quick pr rc"
 m1_target = 50
-baseline = 19.27
+baseline = 19.83
 quick_baseline = 10.54
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [F4]
 name = "First scan of the disk, per million files"
@@ -444,9 +444,9 @@ tiers = "pr rc"
 per_scale = 1000000
 per_key = "first_run_entries"
 m1_target = 15000
-baseline = 4337.6
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline = 4679.046442
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [F5]
 name = "First results during the first scan"
@@ -460,9 +460,9 @@ scale_min = 1500000
 tiers = "pr rc"
 known_gap = "Progressive first scan (run 2.24): results only once the scan ends"
 m1_target = 2000
-baseline = 12755.963
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline = 20309.731
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [F6]
 name = "Catch-up after a relaunch"
@@ -477,10 +477,10 @@ scale_key = "catchup_changes"
 scale_min = 10000
 tiers = "quick pr rc"
 m1_target = 5000
-baseline = 564.545
+baseline = 769.907
 quick_baseline = 344.339
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 [F6u]
 name = "Search usable after a relaunch"
@@ -495,10 +495,10 @@ scale_key = "catchup_changes"
 scale_min = 10000
 tiers = "quick pr rc"
 m1_target = 250
-baseline = 5.183
+baseline = 5.044
 quick_baseline = 1.507
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 # --- Correctness: no allowance ------------------------------------------------
 
@@ -547,9 +547,9 @@ allow_pct = 5
 aggregate = "last"
 tiers = "rc"
 gated = false
-baseline = 4372390
-baseline_build = "0.6.0"
-baseline_date = "2026-11-14"
+baseline = 5231493
+baseline_build = "0.7.0"
+baseline_date = "2026-12-04"
 
 # Tracked only.
 [O2]
